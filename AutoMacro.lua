@@ -1,12 +1,13 @@
--- Auto Macro: five account macros that always use the best healing
--- potion, mana potion, food, drink and bandage in your bags.
+-- Auto Macro: seven account macros that always use the best healing
+-- potion, mana potion, food, drink, bandage, dynamite and bomb in your
+-- bags.
 --
--- UR Heal, UR Mana, UR Food, UR Drink and UR Bandage are created once in
--- the General tab (shared by every character, rewritten by whoever is
--- logged in) and then edited in place whenever the bags, spells or level
--- change (out of combat), so they stay on your action bars. All but UR
--- Heal are "#showtooltip" plus "/use item:<id>", so the bar icon shows
--- the item and its count.
+-- UR Heal, UR Mana, UR Food, UR Drink, UR Bandage, UR Dynamite and UR
+-- Bomb are created once in the General tab (shared by every character,
+-- rewritten by whoever is logged in) and then edited in place whenever
+-- the bags, spells or level change (out of combat), so they stay on your
+-- action bars. All but UR Heal are "#showtooltip" plus "/use item:<id>",
+-- so the bar icon shows the item and its count.
 --
 -- UR Heal is a chain: a castsequence that goes through the class's own
 -- self-heals you know (shortest cooldown first), then a Healthstone when
@@ -37,6 +38,16 @@
 -- rank counts. The names and tooltip words are English; on another
 -- client language only the subclass part of the guess works.
 --
+-- UR Dynamite and UR Bomb take the engineering explosives: consumables
+-- of the "Explosives and Devices" subclass with Dynamite in the name for
+-- the one, Bomb or Grenade for the other (subclass and names checked
+-- against Forever's item table, wago build 1.60.1.71037). Flash Bomb
+-- only scares beasts and is left out. An explosive whose tooltip shows a
+-- requirement in red, such as an Engineering skill you do not have, is
+-- skipped, so the SAF-T and EZ-Thro ones anyone can throw are picked
+-- instead. These two macros are a plain "/use", without [@player]: the
+-- game asks where to throw, as it does when the item is clicked.
+--
 -- Reads the bags, item tooltips and the spellbook; writes account
 -- macros through CreateMacro and EditMacro, which the client refuses in
 -- combat, so a change during a fight waits for it to end. Nothing of
@@ -52,6 +63,8 @@ local MACROS = {
     { key = "food",    name = "UR Food",    label = "food" },
     { key = "drink",   name = "UR Drink",   label = "drink" },
     { key = "bandage", name = "UR Bandage", label = "bandage" },
+    { key = "dynamite", name = "UR Dynamite", label = "dynamite", thrown = true },
+    { key = "bomb",    name = "UR Bomb",    label = "bomb or grenade", thrown = true },
 }
 
 local SOULBURN = 385899            -- Warlock talent, empowers the next Healthstone
@@ -71,6 +84,13 @@ local KNOWN = {
     food = {},
     drink = {},
     bandage = {},
+    dynamite = {},
+    bomb = {},
+}
+
+-- Explosives by name that are not thrown for damage.
+local NOT_A_BOMB = {
+    ["Flash Bomb"] = true,
 }
 
 local IS_KNOWN = {}
@@ -115,7 +135,7 @@ local MACRO_LIMIT = 255        -- characters in a standard macro body
 
 -- Consumable subclasses, for the guess.
 local CLASS_CONSUMABLE = 0
-local SUB_POTION, SUB_FOOD, SUB_BANDAGE = 1, 5, 7
+local SUB_EXPLOSIVE, SUB_POTION, SUB_FOOD, SUB_BANDAGE = 0, 1, 5, 7
 
 local pending = false         -- a scan is wanted (debounce or combat)
 local timer
@@ -142,6 +162,25 @@ local function TooltipText(bag, slot)
     return table.concat(parts, "\n")
 end
 
+-- True when the item's tooltip shows a "Requires ..." line in red: a
+-- skill, level or class this character does not have. A client that
+-- does not give line colors never says true, and the item is kept.
+local function RequirementUnmet(bag, slot)
+    if not (C_TooltipInfo and C_TooltipInfo.GetBagItem) then return false end
+    local ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+    if not ok or type(data) ~= "table" or type(data.lines) ~= "table" then return false end
+    for _, line in ipairs(data.lines) do
+        local t, c = line.leftText, line.leftColor
+        if type(t) == "string" and not (issecretvalue and issecretvalue(t))
+            and t:find("^Requires ") and type(c) == "table"
+            and type(c.r) == "number" and type(c.g) == "number" and type(c.b) == "number"
+            and c.r > 0.9 and c.g < 0.3 and c.b < 0.3 then
+            return true
+        end
+    end
+    return false
+end
+
 -- Which category an item belongs to and its tier there, from the known
 -- names, the subclass and the tooltip, or nil when it is none of them.
 local function Classify(itemID, name, bag, slot)
@@ -152,6 +191,16 @@ local function Classify(itemID, name, bag, slot)
     if classID ~= CLASS_CONSUMABLE then return nil end
     if subID == SUB_BANDAGE or name:find("Bandage", 1, true) then
         return "bandage", TIER_PLAIN, "bandage subclass"
+    end
+    if subID == SUB_EXPLOSIVE then
+        local key
+        if name:find("Dynamite", 1, true) then
+            key = "dynamite"
+        elseif not NOT_A_BOMB[name] and (name:find("Bomb", 1, true) or name:find("Grenade", 1, true)) then
+            key = "bomb"
+        end
+        if not key or RequirementUnmet(bag, slot) then return nil end
+        return key, TIER_PLAIN, "explosive by name"
     end
     if subID ~= SUB_POTION and subID ~= SUB_FOOD then return nil end
     local text = TooltipText(bag, slot):lower()
@@ -321,7 +370,10 @@ end
 local function Body(m, itemID, stones)
     if m.key == "heal" then return HealBody(itemID, stones) end
     if itemID then
-        return "#showtooltip item:" .. itemID .. "\n/use [@player] item:" .. itemID
+        -- Explosives are thrown at a spot the player picks, so no target
+        -- is forced on them.
+        local target = m.thrown and "" or "[@player] "
+        return "#showtooltip item:" .. itemID .. "\n/use " .. target .. "item:" .. itemID
     end
     return "#showtooltip\n/run print(\"UlRemedyForever: nothing suitable in your bags for this macro.\")"
 end

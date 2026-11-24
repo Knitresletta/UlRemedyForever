@@ -12,6 +12,11 @@
 --     the window does not list (unlearned drop recipes) are not seen, so the
 --     learned data only ever adds professions, it never removes one.
 --
+-- Cooking gets the stats the food buffs in parentheses, "Cooking (Agi)",
+-- for reagents whose food buffs one to three stats. That comes from the
+-- shipped table only (UlRemedy.ReagentCookingStats); a cooking use that
+-- was only learned in play shows plain "Cooking".
+--
 -- The line colours professions this character knows green and the rest
 -- grey. Known professions come from GetProfessions on clients that have it
 -- and from the skill list otherwise, re-read whenever the skill lines
@@ -24,6 +29,7 @@
 local KNOWN_COLOR = "|cff1eff00"
 local UNKNOWN_COLOR = "|cff9d9d9d"
 local POISONS_SPELL = 2842   -- the rogue "Poisons" skill spell
+local COOKING_SKILL = 185
 local RESCAN_SECONDS = 30    -- the list updates often while a window is open
 
 local DB
@@ -278,7 +284,11 @@ local function LineFor(itemID)
     local parts = {}
     for _, skillID in ipairs(list) do
         local color = known[skillID] and KNOWN_COLOR or UNKNOWN_COLOR
-        parts[#parts + 1] = color .. ProfessionName(skillID) .. "|r"
+        local name = ProfessionName(skillID)
+        local stats = skillID == COOKING_SKILL and UlRemedy.ReagentCookingStats
+            and UlRemedy.ReagentCookingStats[itemID]
+        if stats then name = name .. " (" .. stats .. ")" end
+        parts[#parts + 1] = color .. name .. "|r"
     end
     return "Used by: " .. table.concat(parts, ", ")
 end

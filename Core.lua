@@ -8,6 +8,7 @@ local DEFAULTS = {
     vendorbags  = true,
     groupinvite = false,
     autoquest   = true,
+    autogossip  = true,
     trainer     = true,
     trainerpreview = true,
     cursor      = false,
@@ -180,6 +181,7 @@ local FEATURES = {
     { key = "vendorbags",  group = "Vendor",    label = "Vendor Bags",       desc = "Bag panel docked to the vendor; one click sells an item." },
     { key = "groupinvite", group = "Group",     label = "Group Invite",      desc = "Auto-accepts group invites from friends and guildmates." },
     { key = "autoquest",   group = "Quests",    label = "Auto Quest",        desc = "Hold Shift while talking to an NPC: quests are accepted and handed in, a lone gossip line is chosen. A choice between rewards is left to you." },
+    { key = "autogossip",  group = "Quests",    label = "Auto Gossip",       desc = "A flight master or banker with a single gossip line gets it picked for you. Hold Ctrl to see the window instead." },
     { key = "rolls",       group = "Group",     label = "Loot Rolls",        desc = "Shows who chose Need, Greed or Pass on each loot roll, by the party frames." },
     { key = "notes",       group = "Group",     label = "Player Notes",      desc = "Right-click a player for Add note; your note shows in their tooltip. Kept across your characters." },
     { key = "trainer",     group = "Interface", label = "Enhanced Trainer",  desc = "Adds a Train All button to trainers." },
@@ -243,6 +245,7 @@ local function PrintHelp()
     print("  /ur tpreset: forget the remembered trainer list for this class")
     print("  /ur tplevel [n]: what the level-up line would say at level n, and why")
     print("  /ur hub: print minimap button diagnostics and the Ul addons registered in its menu")
+    print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
     print("  /ur note <name> [text]: set a note on a player, or show it; /ur unnote <name> removes it")
     print("  /ur notes: list every player note and whether the right-click menu hook was found")
@@ -347,6 +350,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "dpins" then
         if UlRemedy.DungeonEntrancesDebug then UlRemedy.DungeonEntrancesDebug() end
+        return
+    end
+    if cmd == "gossip" then
+        if UlRemedy.AutoGossipDebug then UlRemedy.AutoGossipDebug() end
         return
     end
     if cmd == "pet" then

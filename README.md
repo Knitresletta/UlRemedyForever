@@ -33,6 +33,8 @@ Since 1.10.0 the addon **shares auction prices with other UlRemedyForever users 
 
 **Auto Quest**: Hold Shift while talking to an NPC and the quest business is done for you: available quests are accepted one after another, quests you have finished are handed in, and a lone gossip line is chosen when the NPC has nothing else to offer. Without Shift, nothing happens. Left to you on purpose: a choice between several rewards (the reward window stays open), quests that cost gold to hand in and PvP-flagged quests (both get Blizzard's confirmation), a quest whose objectives are not done, and an NPC with several gossip lines. Trivial grey quests are accepted like any other, since holding Shift is a clear enough wish. `/ur autoquest` turns it off.
 
+**Auto Gossip**: A flight master or banker whose gossip window holds a single line gets that line picked for you, so the flight map or the bank opens straight away. The kind of NPC is read from the icon on the line. Left alone on purpose: an NPC that also has a quest for you, every other kind of NPC (Shift and Auto Quest cover those), and any visit with Ctrl held, which is how you get to see the window itself. `/ur gossip` prints the lines of the NPC you are talking to and what the module makes of them; `/ur autogossip` turns it off.
+
 **Enhanced Trainer**: Adds a **Train All** button to trainers that learns everything you can afford in one click.
 
 **Trainer Preview**: What your class trainer has for you, without walking there. Two sources. The level of every rank of every class spell comes from [ForeverChanges](https://foreverchanges.pro)' spellbook pages (shipped in `TrainerData.lua`, built with `tools/build_trainer_data.py`, the build it was read from is in the tab's subtitle), so **Coming up** is filled in from the first login. Prices and what you have learned come from your class trainer: every visit reads the trainer's list (remembered per class across your characters) and that is what **Available now** and the total price are built from. The **Trainer** tab sits in the spellbook to the right of Blizzard's own tabs. On level up a chat line names the abilities that just became available and what they cost in total. Ranks you have replaced with a higher rank do not count as missing. A visit only adds to the list, it never shrinks it. Lines the trainer shows that are not class spells are kept out: recipes and items (no level requirement) are dropped, Beast Training shares the trainer window and is left alone (Train All is hidden there too; the client blocks it), a pet trainer's wares are filtered out by name, and anything else the trainer lists that ForeverChanges does not know for your class is shown with an orange `*`. `/ur tp` prints diagnostics, `/ur tpreset` forgets the list for the current class.
@@ -95,6 +97,8 @@ Type `/ur` to open the options window: one checkbox per feature, grouped under V
 | `/ur vendorreset` | Reset the vendor window to its default size |
 | `/ur groupinvite` | Toggle group invite auto-accept |
 | `/ur autoquest` | Toggle Auto Quest (hold Shift at an NPC to accept, hand in and pick a lone gossip line) |
+| `/ur autogossip` | Toggle Auto Gossip (a flight master or banker with one gossip line gets it picked) |
+| `/ur gossip` | Print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them |
 | `/ur trainer` | Toggle the trainer Train All button |
 | `/ur trainerpreview` | Toggle the Trainer tab in the spellbook and the level-up note |
 | `/ur shade <0.2-1>` | How dark Dark Mode shades the frame art (lower is darker) |

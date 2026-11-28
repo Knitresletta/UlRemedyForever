@@ -15,6 +15,7 @@ local DEFAULTS = {
     windows     = false,
     bagsort     = true,
     inventory   = true,
+    bankwide    = true,
     playtime    = true,
     reagents    = true,
     auction     = true,
@@ -41,7 +42,7 @@ local function InitDB()
         if UlRemedyForeverDB[k] == nil then UlRemedyForeverDB[k] = v end
     end
     for k in pairs(UlRemedyForeverDB) do
-        if DEFAULTS[k] == nil and k ~= "errors" and k ~= "minimapAngle" and k ~= "shade" and k ~= "macroTargets" and k ~= "junkdeleteRoutes" and k ~= "fishingSaved" then UlRemedyForeverDB[k] = nil end
+        if DEFAULTS[k] == nil and k ~= "errors" and k ~= "probe" and k ~= "minimapAngle" and k ~= "shade" and k ~= "macroTargets" and k ~= "junkdeleteRoutes" and k ~= "fishingSaved" then UlRemedyForeverDB[k] = nil end
     end
     UlRemedy.enabled = UlRemedyForeverDB
 end
@@ -196,6 +197,7 @@ local FEATURES = {
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
     { key = "macros",      group = "Items",     label = "Auto Macro",        desc = "UR Heal chains your self-heals, Healthstone and best healing potion; UR Mana, Food, Drink, Bandage, Dynamite and Bomb use the best in your bags." },
     { key = "inventory",   group = "Items",     label = "Inventory Tracker", desc = "Remembers gold, bags and bank for all your characters, with a browser." },
+    { key = "bankwide",    group = "Items",     label = "Wide Bank",         desc = "The bank shows every slot at once: the slots of the extra pages sit in more columns to the right, and the page tabs are gone." },
     { key = "playtime",    group = "Items",     label = "Playtime",          desc = "Remembers /played for every character; /ur played opens a window with a bar per character and the total." },
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
     { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips." },
@@ -245,6 +247,7 @@ local function PrintHelp()
     print("  /ur tpreset: forget the remembered trainer list for this class")
     print("  /ur tplevel [n]: what the level-up line would say at level n, and why")
     print("  /ur hub: print minimap button diagnostics and the Ul addons registered in its menu")
+    print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
     print("  /ur note <name> [text]: set a note on a player, or show it; /ur unnote <name> removes it")
@@ -260,6 +263,7 @@ local function NotifyModules()
     if UlRemedy.RefreshMinimapButton then UlRemedy.RefreshMinimapButton() end
     if UlRemedy.RefreshTrainerPreview then UlRemedy.RefreshTrainerPreview() end
     if UlRemedy.RescanInventory then UlRemedy.RescanInventory() end
+    if UlRemedy.RefreshBankWide then UlRemedy.RefreshBankWide() end
     if UlRemedy.RefreshPlaytime then UlRemedy.RefreshPlaytime() end
     if UlRemedy.RefreshChatCopy then UlRemedy.RefreshChatCopy() end
     if UlRemedy.RefreshDarkMode then UlRemedy.RefreshDarkMode() end
@@ -350,6 +354,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "dpins" then
         if UlRemedy.DungeonEntrancesDebug then UlRemedy.DungeonEntrancesDebug() end
+        return
+    end
+    if cmd == "bank" then
+        if UlRemedy.BankWideDebug then UlRemedy.BankWideDebug() end
         return
     end
     if cmd == "gossip" then

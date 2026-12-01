@@ -25,6 +25,7 @@ local DEFAULTS = {
     zonelevels  = true,
     dungeons    = true,
     rolls       = true,
+    rollanchor  = true,
     minimap     = true,
     chatcopy    = true,
     darkmode    = false,
@@ -184,6 +185,7 @@ local FEATURES = {
     { key = "autoquest",   group = "Quests",    label = "Auto Quest",        desc = "Hold Shift while talking to an NPC: quests are accepted and handed in, a lone gossip line is chosen. A choice between rewards is left to you." },
     { key = "autogossip",  group = "Quests",    label = "Auto Gossip",       desc = "A flight master or banker with a single gossip line gets it picked for you. Hold Ctrl to see the window instead." },
     { key = "rolls",       group = "Group",     label = "Loot Rolls",        desc = "Shows who chose Need, Greed or Pass on each loot roll, by the party frames." },
+    { key = "rollanchor",  group = "Group",     label = "Loot Roll Anchor",  desc = "A Loot Rolls box in Edit Mode: drag it and Blizzard's Need and Greed frames appear there." },
     { key = "notes",       group = "Group",     label = "Player Notes",      desc = "Right-click a player for Add note; your note shows in their tooltip. Kept across your characters." },
     { key = "trainer",     group = "Interface", label = "Enhanced Trainer",  desc = "Adds a Train All button to trainers." },
     { key = "trainerpreview", group = "Interface", label = "Trainer Preview",  desc = "A Trainer tab in the spellbook with what your class trainer has for you, levels from ForeverChanges, and a note on level up." },
@@ -239,6 +241,7 @@ local function PrintHelp()
     print("  /ur ahreset: forget every auction price for this realm and faction")
     print("  /ur ahshare: print price sharing diagnostics (channel, sent, received, peers)")
     print("  /ur rollside: cycle where the loot roll window sits (party frames, chat, free)")
+    print("  /ur rollanchor move|reset|info: show the Loot Rolls box outside Edit Mode, give the roll frames back to Blizzard, or print diagnostics")
     print("  /ur rolltest: show a test loot roll so the window can be placed")
     print("  /ur winreset: forget saved window positions")
     print("  /ur errors: save this session's Lua errors and warnings to the saved variables, print the last five")
@@ -274,6 +277,7 @@ local function NotifyModules()
     if UlRemedy.CheckJunkDeleter then UlRemedy.CheckJunkDeleter() end
     if UlRemedy.RefreshVendor then UlRemedy.RefreshVendor() end
     if UlRemedy.RefreshLootRolls then UlRemedy.RefreshLootRolls() end
+    if UlRemedy.RefreshRollAnchor then UlRemedy.RefreshRollAnchor() end
     if UlRemedy.RefreshAuctionPrices then UlRemedy.RefreshAuctionPrices() end
     if UlRemedy.RefreshAuctionShare then UlRemedy.RefreshAuctionShare() end
     if UlRemedy.RefreshAutoMacro then UlRemedy.RefreshAutoMacro() end
@@ -423,6 +427,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "ahreset" then
         if UlRemedy.ResetAuctionPrices then UlRemedy.ResetAuctionPrices() end
+        return
+    end
+    if cmd:match("^rollanchor%s") then
+        if UlRemedy.RollAnchorCommand then UlRemedy.RollAnchorCommand(cmd:match("^rollanchor%s+(%S+)")) end
         return
     end
     if cmd == "rollside" then

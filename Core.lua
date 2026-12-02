@@ -36,6 +36,7 @@ local DEFAULTS = {
     notes       = true,
     reminders   = true,
     source      = false,
+    poisonreminder = true,
 }
 
 local function InitDB()
@@ -203,6 +204,7 @@ local FEATURES = {
     { key = "minimap",     group = "Interface", label = "Minimap Button",    desc = "Left-click lists the inventory browser, the playtime window and the other Ul addons, right-click opens the options." },
     { key = "autopet",     group = "Interface", label = "Auto Pet",          desc = "Summons one of your favorite companion pets when none is out: after login, death, flights and zone changes." },
     { key = "chatcopy",    group = "Interface", label = "Chat Copy",         desc = "A Copy button at the chat frame's corner opens the chat log in a window where the text can be selected and copied." },
+    { key = "poisonreminder", group = "Interface", label = "Poison Reminder", desc = "Rogues: an icon above the middle of the screen when a weapon has no poison, or under a minute or 5 charges left. Hidden in rested areas." },
     { key = "reminders",   group = "Interface", label = "Reminders",         desc = "A message to yourself at the top of the screen, there until you tick it off. Reminders in the minimap menu opens the window." },
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
     { key = "macros",      group = "Items",     label = "Auto Macro",        desc = "UR Heal chains your self-heals, Healthstone and best healing potion; UR Mana, Food, Drink, Bandage, Dynamite and Bomb use the best in your bags." },
@@ -262,6 +264,7 @@ local function PrintHelp()
     print("  /us: open the Sources browser; /us help lists the Sources commands (trainer, reagents, pins, lines, clear)")
     print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
+    print("  /ur poison: print poison reminder diagnostics (what each hand holds, what the client said, why the icon is or is not shown)")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
     print("  /ur note <name> [text]: set a note on a player, or show it; /ur unnote <name> removes it")
     print("  /ur notes: list every player note and whether the right-click menu hook was found")
@@ -294,6 +297,7 @@ local function NotifyModules()
     if UlRemedy.RefreshFishing then UlRemedy.RefreshFishing() end
     if UlRemedy.RefreshAutoPet then UlRemedy.RefreshAutoPet() end
     if UlRemedy.RefreshReminders then UlRemedy.RefreshReminders() end
+    if UlRemedy.RefreshPoisonReminder then UlRemedy.RefreshPoisonReminder() end
     if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
     if UlRemedy.RefreshOptions then UlRemedy.RefreshOptions() end
 end
@@ -377,6 +381,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "gossip" then
         if UlRemedy.AutoGossipDebug then UlRemedy.AutoGossipDebug() end
+        return
+    end
+    if cmd == "poison" then
+        if UlRemedy.PoisonReminderDebug then UlRemedy.PoisonReminderDebug() end
         return
     end
     if cmd == "pet" then

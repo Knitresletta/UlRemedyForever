@@ -35,10 +35,18 @@ local DEFAULTS = {
     autopet     = true,
     notes       = true,
     reminders   = true,
+    source      = false,
 }
 
 local function InitDB()
     if not UlRemedyForeverDB then UlRemedyForeverDB = {} end
+    -- Sources is off by default, but an account that arrives with data from
+    -- the standalone UlSource addon keeps it on, unless it was off there.
+    if UlRemedyForeverDB.source == nil and type(UlSourceDB) == "table"
+        and type(UlSourceDB.sources) == "table" and next(UlSourceDB.sources) then
+        local st = UlSourceDB.settings
+        UlRemedyForeverDB.source = not (type(st) == "table" and st.enabled == false)
+    end
     for k, v in pairs(DEFAULTS) do
         if UlRemedyForeverDB[k] == nil then UlRemedyForeverDB[k] = v end
     end
@@ -105,8 +113,8 @@ end
 -- an alert icon with the count. Nothing reaches the error frame. Keep a
 -- count per addon and function and the stack of the first time each was
 -- seen; the event fires inside the refused call, so the stack names the
--- call site. Every addon is logged (since 1.22.6), so the sibling addons'
--- blocked actions (UlSource, UlDungeonCompanion) land in this log too.
+-- call site. Every addon is logged (since 1.22.6), so a sibling addon's
+-- blocked actions land in this log too.
 local blocked = {}        -- "addon: function" -> { addon, func, count, kind, stack, last }
 
 local function NoteBlocked(kind, addonName, functionName)
@@ -204,6 +212,7 @@ local FEATURES = {
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
     { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips." },
     { key = "auctionshare", group = "Items",    label = "Price Sharing",     desc = "Swaps auction prices with other UlRemedyForever users on your realm over a hidden chat channel." },
+    { key = "source",      group = "Items",     label = "Sources",           desc = "Remembers where your loot came from (mobs, herbs, ore, chests, fish) and shows it in item tooltips and on the map. /us opens the browser. Off by default." },
     { key = "fishing",     group = "Fishing",   label = "Fishing Key",       desc = "One key equips the best fishing pole in your bags, casts the line and, while your bobber is the soft target, hooks the catch. Set the key under Keybindings > AddOns." },
     { key = "fishsound",   group = "Fishing",   label = "Fishing Sound",     desc = "While the line is out, music and ambience are muted and effects turned up so the splash stands out. Off by default." },
     { key = "flightpaths", group = "Map",       label = "Flight Paths",      desc = "Every flight master on the world map, undiscovered ones in red." },
@@ -250,6 +259,7 @@ local function PrintHelp()
     print("  /ur tpreset: forget the remembered trainer list for this class")
     print("  /ur tplevel [n]: what the level-up line would say at level n, and why")
     print("  /ur hub: print minimap button diagnostics and the Ul addons registered in its menu")
+    print("  /us: open the Sources browser; /us help lists the Sources commands (trainer, reagents, pins, lines, clear)")
     print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
@@ -284,6 +294,7 @@ local function NotifyModules()
     if UlRemedy.RefreshFishing then UlRemedy.RefreshFishing() end
     if UlRemedy.RefreshAutoPet then UlRemedy.RefreshAutoPet() end
     if UlRemedy.RefreshReminders then UlRemedy.RefreshReminders() end
+    if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
     if UlRemedy.RefreshOptions then UlRemedy.RefreshOptions() end
 end
 
@@ -495,6 +506,11 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2)
     end
     if event == "ADDON_LOADED" and arg1 == UlRemedy.name then
         InitDB()
+        -- Sources (SourceCore.lua) reads its own saved variable, after ours.
+        if not UlRemedy.sourceStandalone and UlSource and UlSource.Init then
+            local ok, err = pcall(UlSource.Init)
+            if not ok then print(UlRemedy.name .. ": Sources could not start: " .. tostring(err)) end
+        end
         self:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_LOGOUT" then
         -- Also fires on /reload: the error list is about to be lost.

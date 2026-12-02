@@ -49,7 +49,7 @@ Since 1.10.0 the addon **shares auction prices with other UlRemedyForever users 
 
 **Bag Sort Button**: Blizzard's bag sort button is back on the combined bag. The Forever client draws its slot counter over the button in that corner, so it is there but cannot be seen or clicked; the addon moves it to the right end of the search box and shortens the search box to make room. Clicking it is Blizzard's own sort, nothing else. Separate bags are not touched, their backpack shows the button already.
 
-**Minimap Button**: One button on the minimap for the whole Ul family. Left-click opens a menu with rows for the inventory browser and the playtime window, and one per installed sibling addon (UlDungeonCompanion, UlSource), right-click opens this addon's options, and hovering lists them. The options window is not in the menu, the right click is its row. Drag it around the minimap's edge; the spot is remembered. This addon owns the button and the menu; the others register themselves at login and have no button of their own. `/ur minimap` hides it, `/ur hub` prints what is registered.
+**Minimap Button**: One button on the minimap for the whole Ul family. Left-click opens a menu with rows for the inventory browser and the playtime window, the two Sources windows while Sources is on, and one per installed sibling addon, right-click opens this addon's options, and hovering lists them. The options window is not in the menu, the right click is its row. Drag it around the minimap's edge; the spot is remembered. This addon owns the button and the menu; the others register themselves at login and have no button of their own. `/ur minimap` hides it, `/ur hub` prints what is registered.
 
 **Auto Macro**: Seven account macros that always use the best of what you carry. **UR Heal** is one key for a bad moment: pressed again and again it goes through your class's own self-heals, then a Healthstone, then your best healing potion, and starts over when combat ends. **UR Mana**, **UR Food**, **UR Drink** and **UR Bandage** use the best mana potion, food, drink and bandage in your bags. Best means the highest item level you are allowed to use; buff food (Well Fed) is never used, so it stays in your bags for when you want the buff. Conjured food comes before plain food, and conjured water before bought drinks. **UR Dynamite** and **UR Bomb** throw the best dynamite and the best bomb or grenade you carry and are able to use: one that needs an Engineering skill you do not have is skipped for a SAF-T or EZ-Thro one. The game asks where to throw, as when you click the item. The macros are created once in the General tab and rewritten in place out of combat when your bags, spells or level change, so they stay on your bars. `/ur macrolist` shows what each one uses and why. English client only for the tooltip part.
 
@@ -68,6 +68,8 @@ Since 1.10.0 the addon **shares auction prices with other UlRemedyForever users 
 **Auction Prices**: Items get an "Auction:" line in their tooltip with the lowest buyout per unit the auction house showed last time, and how long ago that was, right under the vendor sell price and in the same coin format. For a stack, a second line gives the price of the whole stack ("Auction x20:"). The game has no price database to ask, so the addon remembers what the auction house shows while you are there: everything you browse or search for is remembered on its own, and the whole list is read quietly each time you open the auction house when the last full scan is more than 15 minutes old (as often as the client allows). The quiet scan is read slowly, a few hundred auctions per frame, so it is not felt; the **Scan prices** button in the auction house window does the same at once. Prices are kept per realm and faction, account-wide. No average and no history, just the last thing the auction house showed. `/ur ah` prints what is known and which auction house data the client delivers, `/ur ahreset` forgets the prices for this realm and faction.
 
 **Price Sharing**: Swaps auction prices with other UlRemedyForever users on your realm over a hidden chat channel, so one person's auction house visit fills everyone's tooltips. Shared prices are tagged "shared" in the tooltip and never override a price you saw yourself in the last ten minutes. See *Price sharing: what leaves your machine* at the top for exactly what is sent. `/ur ahshare` prints diagnostics.
+
+**Sources** (off by default): Remembers where your loot came from and tells you later. Every loot window is written down with its source (the mob, the herb or ore node, the chest, the fishing pool), the zone and the spot, and the item's tooltip then shows its top sources with a real drop rate ("5 of 12 Razorfen Quilguards"), the zone and when it was last seen. Only sources whose name has been seen are shown. Herbs, ore, chests and fishing pools you looted get a small icon on the zone map, for the professions the character has. `/us` opens a browser over everything recorded, `/us trainer` and `/us reagents` point to the nearest class trainer and the nearest vendor with your class reagents or ammo that one of your characters has visited. Everything comes from your own looting: nothing is shipped, nothing is shared, and vanilla data is never used. This was the separate addon UlSource until 1.34.0, see [Sources](#sources-what-is-remembered-and-moving-from-ulsource).
 
 **Auto Pet**: Summons one of your favorite companion pets when none is out. Favorites are the pets you star in the Pet Journal (Shift+P); the addon picks one at random each time. It acts only when the game itself has taken the pet away: after login or reload, when you come back to life, when you land from a flight and when you arrive in a new zone, or once combat ends if one of those happened mid-fight. Dismissing the pet yourself is respected until the next such moment. Nothing happens while dead, in combat, on a taxi, stealthed or in a vehicle, and nothing at all if you have no favorites (the addon says so once). `/ur pet` prints diagnostics.
 
@@ -157,6 +159,19 @@ Type `/ur` to open the options window: one checkbox per feature, grouped under V
 | `/ur fishing` | Toggle the fishing key (equip the pole, cast, then hook via soft target) |
 | `/ur fishsound` | Toggle muting music and ambience while the line is out |
 | `/ur fish` | Print fishing diagnostics (key, soft target, settings to restore) |
+| `/ur source` | Toggle Sources (record loot, tooltip lines, map pins; off by default) |
+| `/us` | Open the Sources browser; `/us <item link or ID>` prints what is known about an item |
+| `/us help` | List the Sources commands: `stats`, `trainer`, `reagents`, `nearby`, `nearbypins`, `pins`, `pinsall`, `lines <1-10>`, `ids`, `clear <item>`, `clearall yes` |
+
+## Sources: what is remembered, and moving from UlSource
+
+Sources keeps one account-wide table, `UlSourceDB`, in this addon's saved variables file: per source the number of loot windows opened, the zones and a few recent points; per item the sources it came from and how often; the names seen; and the class trainers and reagent vendors visited. Nothing is stored per loot, nothing leaves your machine, and with Sources off nothing is recorded. `/us clearall yes` forgets all of it.
+
+**If you used UlSource:** the data moves by itself. Update UlRemedyForever, keep UlSource installed and log in once. While UlSource is enabled, the built-in Sources stands down and UlSource runs as before; both addons declare `UlSourceDB`, so the client writes the same table into both saved variables files when you log out. Then remove UlSource: Sources takes over with everything you had, and is switched on for you. `/ur hub` says which of the two is in charge.
+
+If you removed UlSource first, Sources starts empty. Your data is still in `WTF/Account/<account>/SavedVariables/UlSource.lua`: install UlSource again for one login, then remove it. Do this early, because the UlSource file replaces whatever Sources has recorded in the meantime.
+
+What did not come along: the raw loot probe (`/us probe`) and UlSource's own error log (`/us errors` is `/ur errors` now).
 
 ## For other Ul addons: joining the minimap menu
 
@@ -165,10 +180,11 @@ An addon gets a row in the minimap button's menu by registering once at `PLAYER_
 ```lua
 if UlRemedy and UlRemedy.Register then
     UlRemedy.Register({
-        id = "UlSource",                                   -- unique, registering again replaces the row
-        title = "UlSource",                                -- shown in the menu and the tooltip
-        icon = "Interface\\AddOns\\UlSource\\media\\icon",  -- optional
-        open = UlSource.ToggleWindow,                      -- called on click
+        id = "UlExample",                                   -- unique, registering again replaces the row
+        title = "UlExample",                                -- shown in the menu and the tooltip
+        icon = "Interface\\AddOns\\UlExample\\media\\icon",  -- optional
+        open = UlExample.ToggleWindow,                      -- called on click
+        hidden = function() return false end,               -- optional: while it returns true the row is left out
     })
 end
 ```

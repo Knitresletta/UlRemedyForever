@@ -1,12 +1,14 @@
 -- Minimap Button: one button on the minimap for the whole Ul family.
 --
 -- Left-click opens a menu with rows for the inventory browser and the
--- playtime window, and one per installed sibling addon; right-click
+-- playtime window, the Sources windows while that feature is on, and one
+-- per installed sibling addon; right-click
 -- opens this addon's options (the options window is not in the menu,
 -- the right click is its row). Hovering lists them. This addon is the
--- master: it owns the button and a registry, and the sibling addons
--- (UlDungeonCompanion, UlSource) call UlRemedy.Register at login with an
--- id, a title, an icon and a function that opens their window. The
+-- master: it owns the button and a registry, and a sibling addon calls
+-- UlRemedy.Register at login with an id, a title, an icon and a function
+-- that opens its window (and optionally a hidden function: while it
+-- returns true the row is left out). The
 -- button knows nothing about them beyond that, so a new sibling needs no
 -- change here. Dragging moves the button around the minimap's edge; the
 -- angle is saved in UlRemedyForeverDB.minimapAngle (Core exempts that key
@@ -60,6 +62,7 @@ function UlRemedy.Register(entry)
     rec.title = type(entry.title) == "string" and entry.title or entry.id
     rec.icon = type(entry.icon) == "string" and entry.icon or nil
     rec.open = entry.open
+    rec.hidden = type(entry.hidden) == "function" and entry.hidden or nil
     if menu and menu:IsShown() then BuildMenu() end
     return true
 end
@@ -70,7 +73,12 @@ end
 local function Entries()
     local list = {}
     for _, rec in ipairs(registered) do
-        if rec.id ~= UlRemedy.name then list[#list + 1] = rec end
+        local hidden = false
+        if rec.hidden then
+            local ok, got = pcall(rec.hidden)
+            hidden = ok and got and true or false
+        end
+        if rec.id ~= UlRemedy.name and not hidden then list[#list + 1] = rec end
     end
     return list
 end
@@ -379,6 +387,9 @@ function UlRemedy.HubDebug()
     for _, rec in ipairs(Entries()) do
         print("  " .. rec.id .. " (" .. rec.title .. ")" .. (rec.icon and "" or ", no icon"))
     end
+    local check = UlRemedy.sourceStandaloneCheck or {}
+    print("  Sources: " .. (UlRemedy.sourceStandalone and "standing down, the standalone UlSource addon is enabled" or "built in")
+        .. " (asked " .. tostring(check.api) .. ", got " .. tostring(check.result) .. ", player name " .. tostring(check.player) .. ")")
     if button then
         print("  button shown " .. tostring(button:IsShown()) .. ", size " .. math.floor(Minimap:GetWidth()) .. "x" .. math.floor(Minimap:GetHeight()))
     end

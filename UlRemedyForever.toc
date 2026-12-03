@@ -2,7 +2,7 @@
 ## Title: UlRemedyForever
 ## Notes: Utility collection for WoW: Forever: auto repair, junk selling and deleting, a bigger vendor window with search and a bag panel, group invite, quest accept and hand-in with Shift held, flight masters and bankers with one gossip line opened directly, enhanced trainer with a trainer preview in the spellbook, cursor ring, movable windows, a sort button on the combined bag, a minimap button with a menu for the Ul addons, inventory tracker, a bank that grows sideways instead of splitting into pages, time played per character, a copyable chat log, a dark mode for the frame art, reagent professions and auction prices in tooltips with price sharing between users, a record of where your loot came from (mobs, herbs, ore, chests, fish) shown in tooltips and on the map, loot roll tracker, movable Need and Greed frames through Edit Mode, notes on players shown in their tooltip, reminders to yourself at the top of the screen, a poison reminder for rogues, a fishing key that casts and hooks, auto summon of a favorite pet, flight paths, transports, dungeon entrances and zone level ranges on the map.
 ## Author: knitresletta
-## Version: 1.35.0
+## Version: 1.35.1
 ## Category: Knitresletta
 ## X-License: GPL-3.0, see LICENSE.txt and NOTICE.txt
 ## IconTexture: Interface\AddOns\UlRemedyForever\media\icon

@@ -36,7 +36,9 @@
 --
 -- Bags are a separate case. The ContainerFrameN frames come from a pool, so
 -- "ContainerFrame3" is not always the same bag; positions are stored per bag
--- ID instead. Blizzard re-stacks every open bag bottom-right each time one
+-- ID instead, and per character: bag 2 is a 6 slot pouch on one character and
+-- a 16 slot bag on another, and a position is a centre point, so a shared one
+-- leaves the edges somewhere else. Blizzard re-stacks every open bag bottom-right each time one
 -- opens (UpdateContainerFrameAnchors), so that function is post-hooked to put
 -- the saved positions back.
 --
@@ -45,8 +47,11 @@
 --
 -- Positions are stored as an offset from the centre of UIParent, in the
 -- window's own scale, so SetPoint("CENTER", UIParent, "CENTER", x, y)
--- recreates them regardless of UI scale changes. Stored account-wide in
--- UlRemedyForeverWindowDB (Core.lua wipes unknown keys in the main DB).
+-- recreates them regardless of UI scale changes. Stored in the account-wide
+-- UlRemedyForeverWindowDB (Core.lua wipes unknown keys in the main DB):
+-- windows in db.frames, shared by every character, bags in
+-- db.bagsByChar["Name-Realm"]. db.bags is the shared bag table from before
+-- 1.35.1; it is no longer written and only seeds a character's first table.
 --
 -- Turning the feature off only stops us touching windows from then on; the
 -- windows already detached stay detached until /reload. /ur win prints
@@ -131,6 +136,7 @@ local function InitDB()
     db = UlRemedyForeverWindowDB
     db.frames = db.frames or {}
     db.bags = db.bags or {}
+    db.bagsByChar = db.bagsByChar or {}
     -- Stored diagnostics belong to the version that produced them.
     local version = UlRemedy.Version and UlRemedy.Version() or "?"
     if db.version ~= version then
@@ -478,11 +484,43 @@ local function BagKey(bag)
     return bag:GetID()
 end
 
+local function CharKey()
+    local name = UnitName("player")
+    if not name or name == "" then return nil end
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not realm or realm == "" then
+        realm = (GetRealmName() or ""):gsub("%s+", "")
+    end
+    return name .. "-" .. realm
+end
+
+-- This character's bag positions. A character seen for the first time starts
+-- from a copy of the old shared table, so nothing jumps on the update; from
+-- then on its bags are its own. Nil only before the player's name is known.
+local charBags
+local function CharBags()
+    if charBags then return charBags end
+    local key = CharKey()
+    if not key then return nil end
+    local own = db.bagsByChar[key]
+    if not own then
+        own = {}
+        for id, pos in pairs(db.bags) do
+            if type(pos) == "table" then own[id] = { x = pos.x, y = pos.y } end
+        end
+        db.bagsByChar[key] = own
+    end
+    charBags = own
+    return own
+end
+
 local function ApplyBagPositions()
     if not Enabled() then return end
+    local saved = CharBags()
+    if not saved then return end
     for _, bag in ipairs(BagFrames()) do
         if bag:IsShown() then
-            ApplyPosition(bag, db.bags[BagKey(bag)])
+            ApplyPosition(bag, saved[BagKey(bag)])
         end
     end
 end
@@ -492,11 +530,13 @@ local function SetupBagsUnsafe()
     if #bags == 0 then return false end
     for _, bag in ipairs(bags) do
         MakeDraggable(bag, function(self)
-            db.bags[BagKey(self)] = ReadPosition(self)
+            local saved = CharBags()
+            if saved then saved[BagKey(self)] = ReadPosition(self) end
         end)
         AddScript(bag, "OnShow", function(self)
             if not Enabled() then return end
-            ApplyPosition(self, db.bags[BagKey(self)])
+            local saved = CharBags()
+            if saved then ApplyPosition(self, saved[BagKey(self)]) end
         end)
     end
 
@@ -632,6 +672,10 @@ function UlRemedy.MovableWindowsDebug()
         if bag:IsShown() then bags[#bags + 1] = bag:GetName() .. "(id " .. tostring(BagKey(bag)) .. ")" end
     end
     p("  open bags: " .. (#bags > 0 and table.concat(bags, ", ") or "none"))
+    local chars = 0
+    if db then for _ in pairs(db.bagsByChar) do chars = chars + 1 end end
+    p("  bag positions: per character, this one is " .. tostring(CharKey())
+        .. ", " .. chars .. " stored")
 
     for _, f in ipairs(MouseFrames()) do
         if f and f ~= WorldFrame then
@@ -662,6 +706,8 @@ function UlRemedy.ResetWindowPositions()
     if not db then return end
     wipe(db.frames)
     wipe(db.bags)
+    wipe(db.bagsByChar)
+    charBags = nil
     db.errors = nil
     db.seen = nil
     print(UlRemedy.name .. ": window positions forgotten. Type /reload to put the windows back where Blizzard puts them.")

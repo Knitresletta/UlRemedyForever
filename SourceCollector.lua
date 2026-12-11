@@ -30,6 +30,10 @@
 -- a corpse GUID seen within the last hour is skipped, for drops and for
 -- skins apart. Objects are not skipped: an ore vein gives a new window
 -- with new loot for every strike.
+--
+-- Farm (Farm.lua) counts kills and gathers from the same windows. While
+-- that feature is on, the window is read even with Sources off and Farm is
+-- told what was opened; nothing is stored unless Sources is on.
 
 if UlRemedy.sourceStandalone then return end   -- the standalone UlSource addon is in charge, see SourceCore.lua
 
@@ -211,8 +215,44 @@ local function ReadWindow()
     return sources, table.concat(sigParts, ",")
 end
 
+-- "herb" or "ore" when the window holds one, else nil.
+local function GatherKind(items)
+    if not C_Item or not C_Item.GetItemInfoInstant then return nil end
+    local ore = false
+    for itemID in pairs(items) do
+        local ok, _, _, _, _, _, classID, subclassID = pcall(C_Item.GetItemInfoInstant, itemID)
+        if ok and classID == CLASS_TRADEGOODS then
+            if subclassID == SUBCLASS_HERB then return "herb" end
+            if subclassID == SUBCLASS_METAL_AND_STONE then ore = true end
+        end
+    end
+    return ore and "ore" or nil
+end
+
+local function FarmWants()
+    return UlRemedy.enabled and UlRemedy.enabled.farm and UlRemedy.Farm and UlRemedy.Farm.OnWindow
+end
+
+-- What Farm gets: { { kind = "c"|"s"|"o", guid, id, name?, items = { [itemID] = true }, fishing?, gather? } }.
+local function TellFarm(sources, fishing)
+    local list = {}
+    for key, src in pairs(sources) do
+        local rec = { kind = src.kind, guid = src.guid, id = src.id, items = {} }
+        rec.name = src.name or Store.SourceName(key)
+        for itemID in pairs(src.items) do rec.items[itemID] = true end
+        if src.kind == "o" then
+            rec.fishing = fishing or nil
+            rec.gather = not fishing and GatherKind(src.items) or nil
+        end
+        list[#list + 1] = rec
+    end
+    local ok, err = pcall(UlRemedy.Farm.OnWindow, list)
+    if not ok then Report("farm", err) end
+end
+
 local function OnLootReady()
-    if not Enabled() then return end
+    local farm = FarmWants()
+    if not Enabled() and not farm then return end
     local sources, signature = ReadWindow()
     if not sources then return end
     local now = GetTime()
@@ -221,18 +261,13 @@ local function OnLootReady()
     end
     lastSignature, lastWindowAt = signature, now
 
-    for key, src in pairs(sources) do
-        if SeenCorpse(src) then sources[key] = nil end
-    end
-    if next(sources) == nil then return end
-
+    local fishing = GetTime() - lastFishAt <= FISH_WINDOW_SECONDS
     local targetGUID, targetName = DeadTarget()
     if targetGUID and targetName then
         for _, src in pairs(sources) do
             if src.guid == targetGUID then src.name = targetName end
         end
     end
-    local fishing = GetTime() - lastFishAt <= FISH_WINDOW_SECONDS
     for _, src in pairs(sources) do
         if src.kind == "o" then
             if fishing then
@@ -246,6 +281,14 @@ local function OnLootReady()
             end
         end
     end
+    if farm then TellFarm(sources, fishing) end
+    if not Enabled() then return end
+
+    for key, src in pairs(sources) do
+        if SeenCorpse(src) then sources[key] = nil end
+    end
+    if next(sources) == nil then return end
+
     local x, y, mapID = Position()
     Store.RecordWindow(sources, { zone = Zone(), mapID = mapID, x = x, y = y })
     for _, src in pairs(sources) do MarkCorpse(src) end

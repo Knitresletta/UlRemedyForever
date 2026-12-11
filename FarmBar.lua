@@ -2,7 +2,10 @@
 -- Farm.lua. Value per hour, total value and the session's time, with a
 -- pause button and a button for a new session (Shift-click, so a slip of
 -- the mouse does not throw a session away). Hovering splits the value
--- into coin, auction value and vendor value.
+-- into coin, auction value and vendor value, and adds kills, gathers and
+-- XP per hour with the time to the next level.
+--
+-- Clicking the bar opens the session window (FarmWindow.lua).
 --
 -- The bar reads from Farm.lua and calls its pause and new-session
 -- functions; it counts nothing itself. Drag it anywhere, the spot is
@@ -35,6 +38,19 @@ local STATE_TEXT = {
 
 local function Money(amount)
     return UlRemedy.MoneyText(math.floor(amount + 0.5))
+end
+
+-- 850, 12.3k, 240k
+local function Short(n)
+    if n >= 100000 then return string.format("%.0fk", n / 1000) end
+    if n >= 1000 then return string.format("%.1fk", n / 1000) end
+    return string.format("%d", math.floor(n + 0.5))
+end
+
+-- " (310/h)", or nothing while the session is too short for a rate.
+local function PerHourText(count, seconds)
+    local rate = Farm.Rate(count, seconds)
+    return rate and (" (" .. Short(rate) .. "/h)") or ""
 end
 
 ------------------------------------------------------------------------
@@ -74,13 +90,25 @@ local function ShowTooltip(self)
     if rate then
         GameTooltip:AddDoubleLine("Per hour", Money(rate), 0.8, 0.8, 0.8, 1, 0.82, 0)
     end
+    if t.kills > 0 then
+        GameTooltip:AddDoubleLine("Kills", t.kills .. PerHourText(t.kills, t.seconds), 0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    if t.gathers > 0 then
+        GameTooltip:AddDoubleLine("Gathers", t.gathers .. PerHourText(t.gathers, t.seconds), 0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    local xp = Farm.XPInfo()
+    if xp and t.xp > 0 then
+        local text = xp.rate and (Short(xp.rate) .. "/h") or Short(t.xp)
+        if xp.seconds then text = text .. ", " .. Farm.Duration(xp.seconds) .. " to level " .. xp.nextLevel end
+        GameTooltip:AddDoubleLine("XP", text, 0.8, 0.8, 0.8, 1, 1, 1)
+    end
     if warming then
         GameTooltip:AddLine("The first ten minutes count as ten minutes, so an early drop does not inflate the rate.", 0.6, 0.6, 0.6, true)
     end
     if t.unknown > 0 then
         GameTooltip:AddLine(t.unknown .. " kinds are not priced yet: the client has not loaded them.", 0.6, 0.6, 0.6, true)
     end
-    GameTooltip:AddLine("Auction prices are after the 5% cut and at most a week old. Drag to move.", 0.6, 0.6, 0.6, true)
+    GameTooltip:AddLine("Auction prices are after the 5% cut and at most a week old. Click for the session window, drag to move.", 0.6, 0.6, 0.6, true)
     GameTooltip:Show()
 end
 
@@ -129,7 +157,18 @@ local function Create()
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStart", function(self)
+        self.dragged = true
+        self:StartMoving()
+    end)
+    -- A click that was not a drag opens the session window (FarmWindow.lua).
+    f:SetScript("OnMouseUp", function(self, button)
+        if self.dragged then
+            self.dragged = false
+        elseif button == "LeftButton" and UlRemedy.ToggleFarmWindow then
+            UlRemedy.ToggleFarmWindow()
+        end
+    end)
     f:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SavePosition()
@@ -146,7 +185,7 @@ local function Create()
         f:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.9)
     end
 
-    f.reset = SmallButton(f, "N", "New session", "Shift-click to end this session and wait for the next loot. The finished session is not kept.",
+    f.reset = SmallButton(f, "N", "New session", "Shift-click to end this session and wait for the next kill or loot. The finished session is kept.",
         function()
             if IsShiftKeyDown and IsShiftKeyDown() then Farm.NewSession() end
         end)

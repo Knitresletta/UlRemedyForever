@@ -26,10 +26,35 @@
 -- minute two is not a fortune per hour.
 --
 -- A session survives /reload, and a login within ten minutes of the last
--- tick. After a longer break a new one starts; the old one is gone (no
--- history yet). Kept in its own saved variable, UlRemedyForeverFarmDB.
+-- tick. After a longer break a new one starts and the old one is kept.
+-- All of it lives in its own saved variable, UlRemedyForeverFarmDB.
 --
--- Not here yet: kills, gathers, XP, value per source, past sessions.
+-- Kills, gathers and XP are counted beside the loot, for rates of their
+-- own. A kill is counted from PARTY_KILL out in the world (so a mob that
+-- drops nothing counts, and in a group the group's kills do), and from the
+-- first loot window of a corpse whose death was not seen (inside
+-- instances the event is hidden). A gather is one herb or ore node (not
+-- one per strike), one fishing catch or one skinned corpse; chests are not
+-- gathers. The loot windows come from SourceCollector.lua, which reads
+-- them for this while Farm is on, whether or not Sources is. With the
+-- standalone UlSource addon in charge that file stands down, and gathers
+-- are not counted. XP is the change in the XP bar while the clock runs,
+-- quests included. A kill or a gather starts a waiting clock, XP does not.
+--
+-- Every receipt is also booked on where it came from. A loot line belongs
+-- to the loot window that is open, or closed less than two seconds ago
+-- (the money line lags), when that window showed the item; otherwise to a
+-- window of the last three minutes that showed it (a roll you won), and
+-- failing that to "Group" when you are in one and to "Other" when not.
+-- So each mob, node and chest has its own kills, coin and items in the
+-- session, and from them a value per kill and per hour. In a group the
+-- kills are the group's and the loot is yours, so value per kill reads
+-- low there. Names come with the window, and from the target and the
+-- mouseover for a mob that was killed and never looted.
+--
+-- The session also keeps a log of its last receipts, and a finished
+-- session is kept (the newest thirty per character, without the log, with
+-- its value frozen at the prices of the moment it ended).
 
 local TICK_SECONDS = 1
 local CONTINUE_SECONDS = 10 * 60     -- a login this soon after the last tick continues the session
@@ -38,6 +63,16 @@ local WARMUP_SECONDS = 10 * 60       -- below this the rate divides by this
 local AH_CUT = 0.95
 local AH_MAX_AGE = 7 * 24 * 60 * 60
 local VALUE_CACHE_SECONDS = 1
+local SEEN_SECONDS = 60 * 60         -- a corpse or node is remembered this long, so it counts once
+local SEEN_PRUNE_SECONDS = 60
+local RATE_MIN_SECONDS = 30          -- no kills/h or XP/h before this
+local FALLBACK_MAX_LEVEL = 60
+local CLOSE_GRACE_SECONDS = 2        -- a closed window still owns receipts this long
+local ROLL_SECONDS = 3 * 60          -- a roll win is booked on a window this recent that showed the item
+local RECENT_WINDOWS = 20
+local LOG_MAX = 200
+local SESSIONS_MAX = 30
+local KEEP_MIN_SECONDS = 60          -- a shorter session with nothing in it is not kept
 
 local Farm = {}
 UlRemedy.Farm = Farm
@@ -50,9 +85,15 @@ local lastActivity       -- GetTime() of the last receipt
 local afk = false
 local recentTicks = {}   -- { at, dt }, for the AFK rollback
 local lastError
-local stats = { loot = 0, money = 0, unparsed = 0 }
+local stats = { loot = 0, money = 0, unparsed = 0, partyKills = 0, corpseKills = 0, windows = 0, xpEvents = 0 }
+local seen = {}          -- [prefix .. guid] = GetTime(), memory only
+local seenPrunedAt = 0
+local lastXP             -- { level, xp, max } at the last XP event
+local windows = {}       -- newest first: { at, closedAt, sources = { { key, items } } }
 local lootPatterns, moneyPatterns, coinPatterns
 local cachedTotals, cachedAt
+
+local ItemSource, CoinSource   -- defined under "Where a receipt came from"
 
 local function Enabled()
     return UlRemedy.enabled and UlRemedy.enabled.farm
@@ -69,8 +110,14 @@ local function Report(what, err)
     print(UlRemedy.name .. ": Farm " .. what .. ": " .. err)
 end
 
-local function Changed()
+-- tick: only the clock moved. Anything else bumps the revision, which is
+-- what the session window rebuilds its list on.
+local revision = 0
+function Farm.Revision() return revision end
+
+local function Changed(tick)
     cachedTotals = nil
+    if not tick then revision = revision + 1 end
     if Farm.OnChange then pcall(Farm.OnChange) end
 end
 
@@ -149,7 +196,8 @@ end
 ------------------------------------------------------------------------
 
 local function NewSession()
-    return { started = false, paused = false, seconds = 0, coin = 0, items = {}, lastActive = time() }
+    return { started = false, paused = false, seconds = 0, coin = 0, items = {}, sources = {}, log = {},
+        lastActive = time() }
 end
 
 local function Live()
@@ -215,7 +263,7 @@ local function Tick()
     while recentTicks[1] and now - recentTicks[1].at > AFK_ROLLBACK_SECONDS + 10 do
         table.remove(recentTicks, 1)
     end
-    Changed()
+    Changed(true)
 end
 
 -- A receipt arrived. Returns the session to book it in, or nil while
@@ -247,12 +295,71 @@ function Farm.TogglePause()
     Changed()
 end
 
+local Archive
+
 function Farm.NewSession()
     if not char then return end
+    Archive(char, char.live)
     char.live = NewSession()
+    windows = {}
     recentTicks = {}
     lastTick = GetTime()
     Changed()
+end
+
+------------------------------------------------------------------------
+-- Where a receipt came from
+------------------------------------------------------------------------
+
+local function Source(live, key)
+    if type(live.sources) ~= "table" then live.sources = {} end
+    local src = live.sources[key]
+    if not src then
+        src = { kills = 0, gathers = 0, coin = 0, items = {} }
+        live.sources[key] = src
+    end
+    return src
+end
+
+local function Log(live, entry)
+    if type(live.log) ~= "table" then live.log = {} end
+    local log = live.log
+    log[#log + 1] = entry
+    while #log > LOG_MAX do table.remove(log, 1) end
+end
+
+local function Fallback()
+    return (IsInGroup and IsInGroup()) and "group" or "other"
+end
+
+-- The window that owns a receipt arriving now, or nil.
+local function OwningWindow()
+    local w = windows[1]
+    if w and (not w.closedAt or GetTime() - w.closedAt <= CLOSE_GRACE_SECONDS) then return w end
+end
+
+function ItemSource(itemID)
+    local now = GetTime()
+    local owning = OwningWindow()
+    for i, w in ipairs(windows) do
+        if w == owning or now - w.at <= ROLL_SECONDS then
+            for _, src in ipairs(w.sources) do
+                if src.items[itemID] then return src.key end
+            end
+        end
+    end
+    return Fallback()
+end
+
+function CoinSource()
+    local w = OwningWindow()
+    local src = w and w.sources[1]
+    return src and src.key or Fallback()
+end
+
+local function OnLootClosed()
+    local w = windows[1]
+    if w and not w.closedAt then w.closedAt = GetTime() end
 end
 
 ------------------------------------------------------------------------
@@ -271,7 +378,12 @@ local function OnChatLoot(text)
     end
     local live = Receive()
     if not live then return end
-    live.items[itemID] = (live.items[itemID] or 0) + (tonumber(args[2]) or 1)
+    local count = tonumber(args[2]) or 1
+    local key = ItemSource(itemID)
+    local src = Source(live, key)
+    live.items[itemID] = (live.items[itemID] or 0) + count
+    src.items[itemID] = (src.items[itemID] or 0) + count
+    Log(live, { t = time(), key = key, item = itemID, n = count })
     stats.loot = stats.loot + 1
     Changed()
 end
@@ -287,9 +399,166 @@ local function OnChatMoney(text)
     end
     local live = Receive()
     if not live then return end
+    local key = CoinSource()
+    local src = Source(live, key)
     live.coin = live.coin + copper
+    src.coin = src.coin + copper
+    Log(live, { t = time(), key = key, coin = copper })
     stats.money = stats.money + 1
     Changed()
+end
+
+------------------------------------------------------------------------
+-- Kills, gathers, XP
+------------------------------------------------------------------------
+
+-- true the first time a key is seen within the hour.
+local function FirstTime(key)
+    local now = GetTime()
+    local at = seen[key]
+    seen[key] = now
+    if now - seenPrunedAt >= SEEN_PRUNE_SECONDS then
+        seenPrunedAt = now
+        for k, t in pairs(seen) do
+            if now - t > SEEN_SECONDS then seen[k] = nil end
+        end
+    end
+    return at == nil or now - at > SEEN_SECONDS
+end
+
+local function Count(field, key)
+    local live = Receive()
+    if not live then return end
+    live[field] = (live[field] or 0) + 1
+    local src = Source(live, key)
+    src[field] = (src[field] or 0) + 1
+    Changed()
+end
+
+local function LearnName(key, name)
+    if not db or type(name) ~= "string" or name == "" or name == "<secret>" then return end
+    if type(db.names) ~= "table" then db.names = {} end
+    db.names[key] = name
+end
+
+-- "Creature-0-1-2-3-299-0000A" -> 299, nil for anything that is not a creature.
+local function NpcID(guid)
+    if type(guid) ~= "string" or Secret(guid) then return nil end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    if kind == "Creature" or kind == "Vehicle" then return tonumber(id) end
+end
+
+-- The target or the mouseover names a mob of this session that has none.
+local function LearnUnit(unit)
+    local live = Live()
+    if not live or type(live.sources) ~= "table" or not UnitExists or not UnitExists(unit) then return end
+    local id = NpcID(UnitGUID(unit))
+    local key = id and ("c:" .. id)
+    if not key or not live.sources[key] or (db.names and db.names[key]) then return end
+    local name = UnitName(unit)
+    if type(name) == "string" and not Secret(name) then LearnName(key, name) end
+end
+
+-- PARTY_KILL: killer GUID, dead GUID. Creatures only.
+local function OnPartyKill(_, deadGUID)
+    if type(deadGUID) ~= "string" or Secret(deadGUID) then return end
+    local id = NpcID(deadGUID)
+    if not id then return end
+    if not FirstTime("k" .. deadGUID) then return end
+    stats.partyKills = stats.partyKills + 1
+    Count("kills", "c:" .. id)
+end
+
+-- From SourceCollector.lua, once per loot window:
+-- { { kind = "c"|"s"|"o", guid, id, name?, items = { [itemID] = true }, fishing?, gather? } }.
+-- The window is remembered so the receipts that follow can be booked on
+-- its sources; creatures first, so coin goes to the mob.
+function Farm.OnWindow(list)
+    if not Enabled() or not char then return end
+    stats.windows = stats.windows + 1
+    local window = { at = GetTime(), sources = {} }
+    for _, src in ipairs(list) do
+        if type(src.guid) == "string" and src.id then
+            local key
+            if src.kind == "o" then
+                key = src.fishing and "fishing" or ("o:" .. src.id)
+            else
+                key = "c:" .. src.id
+            end
+            if key ~= "fishing" then LearnName(key, src.name) end
+            local entry = { key = key, items = type(src.items) == "table" and src.items or {} }
+            if src.kind == "o" then
+                window.sources[#window.sources + 1] = entry
+            else
+                table.insert(window.sources, 1, entry)
+            end
+            if src.kind == "c" then
+                if FirstTime("k" .. src.guid) then
+                    stats.corpseKills = stats.corpseKills + 1
+                    Count("kills", key)
+                end
+            elseif src.kind == "s" then
+                if FirstTime("s" .. src.guid) then Count("gathers", key) end
+            elseif src.fishing or src.gather then
+                if FirstTime("o" .. src.guid) then Count("gathers", key) end
+            end
+        end
+    end
+    if #window.sources == 0 then return end
+    table.insert(windows, 1, window)
+    windows[RECENT_WINDOWS + 1] = nil
+end
+
+local function XPSnapshot()
+    if not UnitXP or not UnitXPMax or not UnitLevel then return nil end
+    local level, xp, max = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if Secret(level) or Secret(xp) or Secret(max) then return nil end
+    if type(level) ~= "number" or type(xp) ~= "number" or type(max) ~= "number" then return nil end
+    return { level = level, xp = xp, max = max }
+end
+
+-- A level-up resets the bar, and the level can still read the old one
+-- when the event fires, so less XP than before is a level-up too.
+local function OnXPUpdate()
+    local now, last = XPSnapshot(), lastXP
+    lastXP = now
+    if not now or not last then return end
+    local gained
+    if now.level > last.level or now.xp < last.xp then
+        gained = math.max(0, last.max - last.xp) + now.xp
+    else
+        gained = now.xp - last.xp
+    end
+    stats.xpEvents = stats.xpEvents + 1
+    local live = Live()
+    if gained <= 0 or not live or Farm.State() then return end
+    live.xp = (live.xp or 0) + gained
+    Changed()
+end
+
+-- Amount per hour without the warm-up, nil before there is enough time.
+function Farm.Rate(amount, seconds)
+    if not seconds or seconds < RATE_MIN_SECONDS then return nil end
+    return amount / seconds * 3600
+end
+
+-- { rate, seconds, nextLevel }: XP per hour and the time to the next level
+-- at that rate (either may be nil). nil at the level cap or with XP off.
+function Farm.XPInfo()
+    local snap = XPSnapshot()
+    if not snap then return nil end
+    local cap = GetMaxPlayerLevel and GetMaxPlayerLevel()
+    if type(cap) ~= "number" or Secret(cap) or cap <= 0 then cap = FALLBACK_MAX_LEVEL end
+    if snap.level >= cap then return nil end
+    if IsXPUserDisabled and IsXPUserDisabled() then return nil end
+    local live = Live()
+    local rate = live and Farm.Rate(live.xp or 0, live.seconds)
+    local remaining = snap.max - snap.xp
+    return {
+        rate = rate,
+        seconds = rate and rate > 0 and remaining > 0 and remaining * 3600 / rate or nil,
+        nextLevel = snap.level + 1,
+    }
 end
 
 ------------------------------------------------------------------------
@@ -311,20 +580,31 @@ local function UnitValue(itemID, market, now)
     return vendor, "vendor"
 end
 
--- { seconds, coin, ah, vendor, value, count, kinds, unknown }
-function Farm.Totals()
+local function Market()
+    if not UlRemedy.AuctionMarket then return nil end
+    local ok, m = pcall(UlRemedy.AuctionMarket)
+    return ok and type(m) == "table" and m.items or nil
+end
+
+-- Copper per unit at today's prices, for the log and the item lists.
+function Farm.ItemValue(itemID)
+    return (UnitValue(itemID, Market(), time()))
+end
+
+-- { seconds, coin, ah, vendor, value, count, kinds, unknown, kills, gathers, xp }
+-- for the live session, or for a session passed in (a kept one). A kept
+-- session's value is the one frozen when it ended.
+function Farm.Totals(session)
     local now = GetTime()
-    if cachedTotals and now - cachedAt < VALUE_CACHE_SECONDS then return cachedTotals end
-    local t = { seconds = 0, coin = 0, ah = 0, vendor = 0, value = 0, count = 0, kinds = 0, unknown = 0 }
-    local live = Live()
+    if not session and cachedTotals and now - cachedAt < VALUE_CACHE_SECONDS then return cachedTotals end
+    local t = { seconds = 0, coin = 0, ah = 0, vendor = 0, value = 0, count = 0, kinds = 0, unknown = 0,
+        kills = 0, gathers = 0, xp = 0 }
+    local live = session or Live()
     if live then
-        local market
-        if UlRemedy.AuctionMarket then
-            local ok, m = pcall(UlRemedy.AuctionMarket)
-            market = ok and type(m) == "table" and m.items or nil
-        end
+        local market = Market()
         local stamp = time()
         t.seconds, t.coin = live.seconds, live.coin
+        t.kills, t.gathers, t.xp = live.kills or 0, live.gathers or 0, live.xp or 0
         for itemID, count in pairs(live.items) do
             local each, from = UnitValue(itemID, market, stamp)
             t.count, t.kinds = t.count + count, t.kinds + 1
@@ -332,10 +612,82 @@ function Farm.Totals()
             elseif from == "vendor" then t.vendor = t.vendor + each * count
             else t.unknown = t.unknown + 1 end
         end
-        t.value = t.coin + t.ah + t.vendor
+        t.value = live.value or (t.coin + t.ah + t.vendor)
     end
-    cachedTotals, cachedAt = t, now
+    if not session then cachedTotals, cachedAt = t, now end
     return t
+end
+
+local PSEUDO_NAMES = { fishing = "Fishing", group = "Group (rolls and coin share)", other = "Other" }
+
+function Farm.SourceName(key)
+    if PSEUDO_NAMES[key] then return PSEUDO_NAMES[key] end
+    local name = db and type(db.names) == "table" and db.names[key]
+    if name then return name end
+    local prefix, id = key:match("^(%a):(%d+)$")
+    if prefix == "c" then return "Mob #" .. id end
+    if prefix == "o" then return "Object #" .. id end
+    return key
+end
+
+-- One row per source of a session, most valuable first:
+-- { key, name, kills, gathers, coin, value, perKill, perHour, items = { { id, n, value } } }.
+-- perKill is nil without kills, perHour nil before the clock has run.
+function Farm.Sources(session)
+    local live = session or Live()
+    local rows = {}
+    if not live or type(live.sources) ~= "table" then return rows end
+    local market, stamp = Market(), time()
+    for key, src in pairs(live.sources) do
+        local row = { key = key, name = Farm.SourceName(key), kills = src.kills or 0, gathers = src.gathers or 0,
+            coin = src.coin or 0, value = src.coin or 0, items = {} }
+        for itemID, n in pairs(src.items or {}) do
+            local each = UnitValue(itemID, market, stamp)
+            row.items[#row.items + 1] = { id = itemID, n = n, value = each * n }
+            row.value = row.value + each * n
+        end
+        table.sort(row.items, function(a, b) return a.value > b.value end)
+        row.perKill = row.kills > 0 and row.value / row.kills or nil
+        row.perHour = Farm.PerHour(row.value, live.seconds)   -- with the warm-up, so rows add up to the total
+        rows[#rows + 1] = row
+    end
+    table.sort(rows, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        return a.key < b.key
+    end)
+    return rows
+end
+
+-- The live session's receipts, oldest first: { t, key, item?, n?, coin? }.
+function Farm.Log()
+    local live = Live()
+    return live and type(live.log) == "table" and live.log or {}
+end
+
+-- Kept sessions of this character, newest first.
+function Farm.Sessions()
+    return char and type(char.sessions) == "table" and char.sessions or {}
+end
+
+function Farm.DeleteSession(index)
+    local list = Farm.Sessions()
+    if list[index] then
+        table.remove(list, index)
+        Changed()
+    end
+end
+
+-- Keep a finished session: without its log, with its value frozen.
+Archive = function(c, live)
+    if type(live) ~= "table" or not live.started then return end
+    if (live.seconds or 0) < KEEP_MIN_SECONDS and (live.coin or 0) == 0 and next(live.items or {}) == nil then return end
+    local t = Farm.Totals(live)
+    live.value = t.value
+    live.endTime = live.lastActive or time()
+    live.log, live.paused = nil, nil
+    if type(c.sessions) ~= "table" then c.sessions = {} end
+    table.insert(c.sessions, 1, live)
+    while #c.sessions > SESSIONS_MAX do table.remove(c.sessions) end
 end
 
 -- Copper per hour and whether the session is still in its first ten
@@ -366,6 +718,7 @@ local function InitDB()
     db = UlRemedyForeverFarmDB
     if type(db.chars) ~= "table" then db.chars = {} end
     if type(db.bar) ~= "table" then db.bar = {} end
+    if type(db.names) ~= "table" then db.names = {} end
 end
 
 -- The character is keyed by GUID. A login more than ten minutes after the
@@ -381,12 +734,18 @@ local function InitChar(isInitialLogin)
     end
     local name = UnitName and UnitName("player")
     if type(name) == "string" and not Secret(name) then c.name = name end
+    if type(c.sessions) ~= "table" then c.sessions = {} end
     local live = c.live
-    if type(live) ~= "table" or type(live.items) ~= "table"
-        or (isInitialLogin and time() - (live.lastActive or 0) >= CONTINUE_SECONDS) then
+    if type(live) ~= "table" or type(live.items) ~= "table" then
+        c.live = NewSession()
+    elseif isInitialLogin and time() - (live.lastActive or 0) >= CONTINUE_SECONDS then
+        Archive(c, live)
         c.live = NewSession()
     end
+    if type(c.live.sources) ~= "table" then c.live.sources = {} end   -- a session from before 1.38.0
+    if type(c.live.log) ~= "table" then c.live.log = {} end
     char = c
+    lastXP = XPSnapshot()
 end
 
 local function Apply()
@@ -423,6 +782,9 @@ function UlRemedy.FarmDebug()
         .. " money, " .. #coinPatterns .. "/" .. #COIN_STRINGS .. " coin")
     say("this login: " .. stats.loot .. " loot lines, " .. stats.money .. " money lines, "
         .. stats.unparsed .. " matched but not understood")
+    say(t.kills .. " kills, " .. t.gathers .. " gathers, " .. t.xp .. " XP in the session")
+    say("this login: " .. stats.partyKills .. " kills from PARTY_KILL, " .. stats.corpseKills .. " from looted corpses, "
+        .. stats.windows .. " loot windows from the collector, " .. stats.xpEvents .. " XP events")
     local flag = UnitIsAFK and UnitIsAFK("player")
     say("AFK flag: " .. (Secret(flag) and "hidden by the client here" or tostring(flag and true or false)))
 end
@@ -432,7 +794,12 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 pcall(frame.RegisterEvent, frame, "CHAT_MSG_LOOT")
 pcall(frame.RegisterEvent, frame, "CHAT_MSG_MONEY")
-frame:SetScript("OnEvent", function(_, event, arg1)
+pcall(frame.RegisterEvent, frame, "PARTY_KILL")
+pcall(frame.RegisterEvent, frame, "PLAYER_XP_UPDATE")
+pcall(frame.RegisterEvent, frame, "LOOT_CLOSED")
+pcall(frame.RegisterEvent, frame, "PLAYER_TARGET_CHANGED")
+pcall(frame.RegisterEvent, frame, "UPDATE_MOUSEOVER_UNIT")
+frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "ADDON_LOADED" then
         if arg1 == UlRemedy.name then InitDB() end
     elseif event == "PLAYER_ENTERING_WORLD" then
@@ -441,7 +808,14 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         if not ok then Report("start", err) end
         Apply()
     elseif Enabled() and char then
-        local ok, err = pcall(event == "CHAT_MSG_LOOT" and OnChatLoot or OnChatMoney, arg1)
-        if not ok then Report("receipt", err) end
+        local ok, err
+        if event == "CHAT_MSG_LOOT" then ok, err = pcall(OnChatLoot, arg1)
+        elseif event == "CHAT_MSG_MONEY" then ok, err = pcall(OnChatMoney, arg1)
+        elseif event == "PARTY_KILL" then ok, err = pcall(OnPartyKill, arg1, arg2)
+        elseif event == "LOOT_CLOSED" then ok, err = pcall(OnLootClosed)
+        elseif event == "PLAYER_TARGET_CHANGED" then ok, err = pcall(LearnUnit, "target")
+        elseif event == "UPDATE_MOUSEOVER_UNIT" then ok, err = pcall(LearnUnit, "mouseover")
+        else ok, err = pcall(OnXPUpdate) end
+        if not ok then Report(event, err) end
     end
 end)

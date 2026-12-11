@@ -267,6 +267,7 @@ local function PrintHelp()
     print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur poison: print poison reminder diagnostics (what each hand holds, what the client said, why the icon is or is not shown)")
+    print("  /ur farmwin: open the farm session window (sources, log, history)")
     print("  /ur farminfo: print farm diagnostics (session, values, which chat lines were understood)")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
     print("  /ur note <name> [text]: set a note on a player, or show it; /ur unnote <name> removes it")
@@ -389,6 +390,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "poison" then
         if UlRemedy.PoisonReminderDebug then UlRemedy.PoisonReminderDebug() end
+        return
+    end
+    if cmd == "farmwin" then
+        if UlRemedy.ToggleFarmWindow then UlRemedy.ToggleFarmWindow() end
         return
     end
     if cmd == "farminfo" then

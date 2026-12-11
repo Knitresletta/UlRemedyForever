@@ -37,6 +37,7 @@ local DEFAULTS = {
     reminders   = true,
     source      = false,
     poisonreminder = true,
+    farm        = false,
 }
 
 local function InitDB()
@@ -209,6 +210,7 @@ local FEATURES = {
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
     { key = "macros",      group = "Items",     label = "Auto Macro",        desc = "UR Heal chains your self-heals, Healthstone and best healing potion; UR Mana, Food, Drink, Bandage, Dynamite and Bomb use the best in your bags." },
     { key = "inventory",   group = "Items",     label = "Inventory Tracker", desc = "Remembers gold, bags and bank for all your characters, with a browser." },
+    { key = "farm",        group = "Items",     label = "Farm",              desc = "A bar with what your farming is worth per hour: the coin and items that landed in your bags, at auction or vendor price. Off by default." },
     { key = "bankwide",    group = "Items",     label = "Wide Bank",         desc = "The bank shows every slot at once: the slots of the extra pages sit in more columns to the right, and the page tabs are gone." },
     { key = "playtime",    group = "Items",     label = "Playtime",          desc = "Remembers /played for every character; /ur played opens a window with a bar per character and the total." },
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
@@ -265,6 +267,7 @@ local function PrintHelp()
     print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur poison: print poison reminder diagnostics (what each hand holds, what the client said, why the icon is or is not shown)")
+    print("  /ur farminfo: print farm diagnostics (session, values, which chat lines were understood)")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
     print("  /ur note <name> [text]: set a note on a player, or show it; /ur unnote <name> removes it")
     print("  /ur notes: list every player note and whether the right-click menu hook was found")
@@ -298,6 +301,7 @@ local function NotifyModules()
     if UlRemedy.RefreshAutoPet then UlRemedy.RefreshAutoPet() end
     if UlRemedy.RefreshReminders then UlRemedy.RefreshReminders() end
     if UlRemedy.RefreshPoisonReminder then UlRemedy.RefreshPoisonReminder() end
+    if UlRemedy.RefreshFarm then UlRemedy.RefreshFarm() end
     if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
     if UlRemedy.RefreshOptions then UlRemedy.RefreshOptions() end
 end
@@ -385,6 +389,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "poison" then
         if UlRemedy.PoisonReminderDebug then UlRemedy.PoisonReminderDebug() end
+        return
+    end
+    if cmd == "farminfo" then
+        if UlRemedy.FarmDebug then UlRemedy.FarmDebug() end
         return
     end
     if cmd == "pet" then

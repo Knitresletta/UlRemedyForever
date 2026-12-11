@@ -1,0 +1,199 @@
+-- Farm bar: the small strip that shows the farming session counted in
+-- Farm.lua. Value per hour, total value and the session's time, with a
+-- pause button and a button for a new session (Shift-click, so a slip of
+-- the mouse does not throw a session away). Hovering splits the value
+-- into coin, auction value and vendor value.
+--
+-- The bar reads from Farm.lua and calls its pause and new-session
+-- functions; it counts nothing itself. Drag it anywhere, the spot is
+-- remembered across characters. Farm in the minimap menu hides and shows
+-- it; counting goes on while it is hidden, as long as the feature is on.
+-- The frame is our own and unprotected, so it may show and hide in combat.
+
+local Farm = UlRemedy.Farm
+
+local BAR_W, BAR_H = 300, 24
+local BUTTON = 18
+local DEFAULT_Y = -160
+
+local bar
+
+local function Enabled()
+    return UlRemedy.enabled and UlRemedy.enabled.farm
+end
+
+local function Settings()
+    local db = Farm.DB()
+    return db and db.bar
+end
+
+local STATE_TEXT = {
+    waiting = "|cff999999waiting for the first loot|r",
+    paused = "|cffffd100paused|r",
+    afk = "|cffffd100AFK|r",
+}
+
+local function Money(amount)
+    return UlRemedy.MoneyText(math.floor(amount + 0.5))
+end
+
+------------------------------------------------------------------------
+-- Text
+------------------------------------------------------------------------
+
+local function Refresh()
+    if not bar then return end
+    local st = Settings()
+    local show = Enabled() and st and not st.hidden and Farm.State() ~= "off"
+    bar:SetShown(show and true or false)
+    if not show then return end
+
+    local state = Farm.State()
+    local t = Farm.Totals()
+    if state == "waiting" then
+        bar.text:SetText("Farm: " .. STATE_TEXT.waiting)
+    else
+        local rate = Farm.PerHour(t.value, t.seconds)
+        local text = (rate and Money(rate) or "-") .. "/h   " .. Money(t.value) .. "   " .. Farm.Duration(t.seconds)
+        if STATE_TEXT[state] then text = text .. "  " .. STATE_TEXT[state] end
+        bar.text:SetText(text)
+    end
+    bar.pause:SetText(state == "paused" and ">" or "II")
+end
+
+local function ShowTooltip(self)
+    local t = Farm.Totals()
+    local rate, warming = Farm.PerHour(t.value, t.seconds)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
+    GameTooltip:SetText("Farm")
+    GameTooltip:AddDoubleLine("Session", Farm.Duration(t.seconds), 0.8, 0.8, 0.8, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Coin", Money(t.coin), 0.8, 0.8, 0.8, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Items at auction price", Money(t.ah), 0.8, 0.8, 0.8, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Items at vendor price", Money(t.vendor), 0.8, 0.8, 0.8, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Items", t.count .. " (" .. t.kinds .. " kinds)", 0.8, 0.8, 0.8, 1, 1, 1)
+    if rate then
+        GameTooltip:AddDoubleLine("Per hour", Money(rate), 0.8, 0.8, 0.8, 1, 0.82, 0)
+    end
+    if warming then
+        GameTooltip:AddLine("The first ten minutes count as ten minutes, so an early drop does not inflate the rate.", 0.6, 0.6, 0.6, true)
+    end
+    if t.unknown > 0 then
+        GameTooltip:AddLine(t.unknown .. " kinds are not priced yet: the client has not loaded them.", 0.6, 0.6, 0.6, true)
+    end
+    GameTooltip:AddLine("Auction prices are after the 5% cut and at most a week old. Drag to move.", 0.6, 0.6, 0.6, true)
+    GameTooltip:Show()
+end
+
+------------------------------------------------------------------------
+-- Frame
+------------------------------------------------------------------------
+
+local function Place()
+    local st = Settings()
+    local pos = st and st.pos
+    bar:ClearAllPoints()
+    if type(pos) == "table" and pos[1] and pos[2] then
+        bar:SetPoint(pos[1], UIParent, pos[2], pos[3] or 0, pos[4] or 0)
+    else
+        bar:SetPoint("TOP", UIParent, "TOP", 0, DEFAULT_Y)
+    end
+end
+
+local function SavePosition()
+    local st = Settings()
+    if not st then return end
+    local point, _, relPoint, x, y = bar:GetPoint(1)
+    if point then st.pos = { point, relPoint, x, y } end
+end
+
+local function SmallButton(parent, label, title, hint, onClick)
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(BUTTON + 4, BUTTON)
+    b:SetText(label)
+    b:SetScript("OnClick", onClick)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
+        GameTooltip:SetText(title)
+        GameTooltip:AddLine(hint, 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+local function Create()
+    local f = CreateFrame("Frame", "UlRemedyFarmBar", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(BAR_W, BAR_H)
+    f:SetFrameStrata("MEDIUM")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SavePosition()
+    end)
+    f:SetScript("OnEnter", ShowTooltip)
+    f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    if f.SetBackdrop then
+        f:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        f:SetBackdropColor(0, 0, 0, 0.72)
+        f:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.9)
+    end
+
+    f.reset = SmallButton(f, "N", "New session", "Shift-click to end this session and wait for the next loot. The finished session is not kept.",
+        function()
+            if IsShiftKeyDown and IsShiftKeyDown() then Farm.NewSession() end
+        end)
+    f.reset:SetPoint("RIGHT", -3, 0)
+    f.pause = SmallButton(f, "II", "Pause", "Stops the clock and the counting until you press it again.",
+        function() Farm.TogglePause() end)
+    f.pause:SetPoint("RIGHT", f.reset, "LEFT", -2, 0)
+
+    f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.text:SetPoint("LEFT", 8, 0)
+    f.text:SetPoint("RIGHT", f.pause, "LEFT", -6, 0)
+    f.text:SetJustifyH("LEFT")
+    f.text:SetWordWrap(false)
+
+    bar = f
+    Place()
+end
+
+local function Ensure()
+    if bar or not Settings() then return end
+    local ok, err = pcall(Create)
+    if not ok then print(UlRemedy.name .. ": Farm bar could not be built: " .. tostring(err)) end
+end
+
+------------------------------------------------------------------------
+-- Hooks
+------------------------------------------------------------------------
+
+Farm.OnChange = function()
+    if Enabled() then Ensure() end
+    Refresh()
+end
+
+-- The minimap menu row: hide or show the bar. Counting is not touched.
+function UlRemedy.ToggleFarmBar()
+    local st = Settings()
+    if not st then return end
+    st.hidden = not st.hidden
+    Farm.OnChange()
+end
+
+if UlRemedy.Register then
+    UlRemedy.Register({
+        id = UlRemedy.name .. ".farm",
+        title = "Farm",
+        icon = "Interface\\Icons\\INV_Misc_Coin_02",
+        open = function() UlRemedy.ToggleFarmBar() end,
+        hidden = function() return not Enabled() end,
+    })
+end

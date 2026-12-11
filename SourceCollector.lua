@@ -18,16 +18,27 @@
 -- is readable and equals the source GUID. Inside instances it is secret
 -- and stays nil; the name learner (SourceNames.lua) covers it later. There is
 -- no shipped name table (Forever sources only, and none has NPC names).
--- An object is named after what it gave when that is an herb or ore (the
--- node is called the same), "Fishing pool" when the window follows a
--- Fishing cast, and stays nameless otherwise (a chest): nameless sources
--- are counted but not shown.
+-- An object is named "Fishing pool" when the window follows a Fishing
+-- cast. Otherwise it gets the name the client gave as the target of the
+-- cast that opened it (UNIT_SPELLCAST_SENT: "Copper Vein", "Battered
+-- Chest"). When no such cast was seen, a herb or ore node is named after
+-- what it gave, but only while it has no name at all, so a guess never
+-- replaces a real name. Nameless sources are counted but not shown.
+--
+-- A corpse is counted once. Opening it again (something was left behind)
+-- shows the leftovers a second time; they were counted the first time, so
+-- a corpse GUID seen within the last hour is skipped, for drops and for
+-- skins apart. Objects are not skipped: an ore vein gives a new window
+-- with new loot for every strike.
 
 if UlRemedy.sourceStandalone then return end   -- the standalone UlSource addon is in charge, see SourceCore.lua
 
 local SAME_WINDOW_SECONDS = 1.5
 local SKIN_WINDOW_SECONDS = 2
 local FISH_WINDOW_SECONDS = 3
+local CAST_NAME_SECONDS = 10       -- the opening cast is sent a few seconds before its window
+local SEEN_SECONDS = 60 * 60       -- how long a looted corpse is remembered
+local SEEN_PRUNE_SECONDS = 60
 local SLOT_ITEM = 1
 local CLASS_TRADEGOODS = 7
 local SUBCLASS_METAL_AND_STONE, SUBCLASS_HERB = 7, 9
@@ -38,6 +49,9 @@ local Store = UlSource.Store
 local lastSignature, lastWindowAt = nil, 0
 local lastSkinAt = 0
 local lastFishAt = 0
+local lastCastTarget, lastCastAt = nil, 0   -- target name of the newest cast sent
+local seenCorpses = {}                      -- [kind .. guid] = GetTime(), memory only
+local seenPrunedAt = 0
 local lastError
 
 local function Enabled()
@@ -100,7 +114,36 @@ local function KindFor(parsed)
     return nil
 end
 
--- The name a gathering node goes by: the herb or ore it gave. nil for
+-- Has this corpse been recorded already? Creature drops ("c") and skins
+-- ("s") only; everything else is never held back.
+local function SeenCorpse(src)
+    if src.kind ~= "c" and src.kind ~= "s" then return false end
+    local at = seenCorpses[src.kind .. src.guid]
+    return at ~= nil and GetTime() - at <= SEEN_SECONDS
+end
+
+local function MarkCorpse(src)
+    if src.kind ~= "c" and src.kind ~= "s" then return end
+    local now = GetTime()
+    seenCorpses[src.kind .. src.guid] = now
+    if now - seenPrunedAt < SEEN_PRUNE_SECONDS then return end
+    seenPrunedAt = now
+    for k, at in pairs(seenCorpses) do
+        if now - at > SEEN_SECONDS then seenCorpses[k] = nil end
+    end
+end
+
+-- The name of what the newest cast was aimed at, when that cast can be
+-- the one that opened this window: recent, and not aimed at the player or
+-- at the unit still targeted (a spell cast in the fight just before).
+local function CastName()
+    if not lastCastTarget or GetTime() - lastCastAt > CAST_NAME_SECONDS then return nil end
+    if lastCastTarget == Plain(UnitName("player")) then return nil end
+    if UnitExists and UnitExists("target") and lastCastTarget == Plain(UnitName("target")) then return nil end
+    return lastCastTarget
+end
+
+-- The name a gathering node goes by when no cast named it: the herb or ore it gave. nil for
 -- anything else (a chest's contents say nothing about the chest).
 local function NodeName(items)
     if not C_Item or not C_Item.GetItemInfoInstant then return nil end
@@ -178,6 +221,11 @@ local function OnLootReady()
     end
     lastSignature, lastWindowAt = signature, now
 
+    for key, src in pairs(sources) do
+        if SeenCorpse(src) then sources[key] = nil end
+    end
+    if next(sources) == nil then return end
+
     local targetGUID, targetName = DeadTarget()
     if targetGUID and targetName then
         for _, src in pairs(sources) do
@@ -191,12 +239,28 @@ local function OnLootReady()
                 src.fishing = true
                 src.name = "Fishing pool"
             else
-                src.name = NodeName(src.items)
+                src.name = CastName()
+                if not src.name and not Store.SourceName(Store.Key("o", src.id)) then
+                    src.name = NodeName(src.items)
+                end
             end
         end
     end
     local x, y, mapID = Position()
     Store.RecordWindow(sources, { zone = Zone(), mapID = mapID, x = x, y = y })
+    for _, src in pairs(sources) do MarkCorpse(src) end
+end
+
+-- UNIT_SPELLCAST_SENT: unit, target name, cast GUID, spell ID. Every cast
+-- overwrites the last one, so only the newest can name a window.
+local function OnSpellcastSent(unit, target)
+    if unit ~= "player" then return end
+    target = Plain(target)
+    if type(target) ~= "string" or target == "" or target == "<secret>" then
+        lastCastTarget = nil
+        return
+    end
+    lastCastTarget, lastCastAt = target, GetTime()
 end
 
 local function OnSpellcast(unit, _, spellID)
@@ -219,6 +283,7 @@ frame:RegisterEvent("LOOT_READY")
 if not pcall(frame.RegisterUnitEvent, frame, "UNIT_SPELLCAST_SUCCEEDED", "player") then
     frame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 end
+pcall(frame.RegisterEvent, frame, "UNIT_SPELLCAST_SENT")
 frame:SetScript("OnEvent", function(_, event, ...)
     if not UlSource.db then return end
     if event == "LOOT_READY" then
@@ -226,5 +291,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if not ok then Report("loot window", err) end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         pcall(OnSpellcast, ...)
+    elseif event == "UNIT_SPELLCAST_SENT" then
+        pcall(OnSpellcastSent, ...)
     end
 end)

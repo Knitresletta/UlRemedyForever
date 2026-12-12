@@ -38,6 +38,7 @@ local DEFAULTS = {
     reminders   = true,
     source      = false,
     poisonreminder = true,
+    poisonbar = true,
     farm        = false,
     wishlist    = false,
 }
@@ -207,6 +208,7 @@ local FEATURES = {
     { key = "minimap",     group = "Interface", label = "Minimap Button",    desc = "Left-click lists the inventory browser, the playtime window and the other Ul addons, right-click opens the options." },
     { key = "autopet",     group = "Interface", label = "Auto Pet",          desc = "Summons one of your favorite companion pets when none is out: after login, death, flights and zone changes." },
     { key = "chatcopy",    group = "Interface", label = "Chat Copy",         desc = "A Copy button at the chat frame's corner opens the chat log in a window where the text can be selected and copied." },
+    { key = "poisonbar", group = "Interface", label = "Poison Bar", desc = "Rogues: a strip under the weapon slots in the character window with the poisons in your bags. Left-click for the main hand, right-click for the off hand. Hidden in combat." },
     { key = "poisonreminder", group = "Interface", label = "Poison Reminder", desc = "Rogues: an icon above the middle of the screen when a weapon has no poison, or under a minute or 5 charges left. Hidden in rested areas." },
     { key = "reminders",   group = "Interface", label = "Reminders",         desc = "A message to yourself at the top of the screen, there until you tick it off. Reminders in the minimap menu opens the window." },
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
@@ -310,6 +312,7 @@ local function NotifyModules()
     if UlRemedy.RefreshAutoPet then UlRemedy.RefreshAutoPet() end
     if UlRemedy.RefreshReminders then UlRemedy.RefreshReminders() end
     if UlRemedy.RefreshPoisonReminder then UlRemedy.RefreshPoisonReminder() end
+    if UlRemedy.RefreshPoisonBar then UlRemedy.RefreshPoisonBar() end
     if UlRemedy.RefreshFarm then UlRemedy.RefreshFarm() end
     if UlRemedy.RefreshWishlist then UlRemedy.RefreshWishlist() end
     if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
@@ -403,6 +406,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "gossip" then
         if UlRemedy.AutoGossipDebug then UlRemedy.AutoGossipDebug() end
+        return
+    end
+    if cmd == "poisoninfo" then
+        if UlRemedy.PoisonBarDebug then UlRemedy.PoisonBarDebug() end
         return
     end
     if cmd == "poison" then

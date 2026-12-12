@@ -39,6 +39,7 @@ local DEFAULTS = {
     source      = false,
     poisonreminder = true,
     farm        = false,
+    wishlist    = false,
 }
 
 local function InitDB()
@@ -211,6 +212,7 @@ local FEATURES = {
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
     { key = "macros",      group = "Items",     label = "Auto Macro",        desc = "UR Heal chains your self-heals, Healthstone and best healing potion; UR Mana, Food, Drink, Bandage, Dynamite and Bomb use the best in your bags." },
     { key = "inventory",   group = "Items",     label = "Inventory Tracker", desc = "Remembers gold, bags and bank for all your characters, with a browser." },
+    { key = "wishlist",    group = "Items",     label = "Wishlist",          desc = "A hand-made list per character of the materials it uses. Alt-click an item to put it on a character's list. Tooltips say who uses an item, the bank marks what to take out for your other characters, and the mailbox addresses a mail and attaches what you carry for them. Needs Inventory Tracker. Off by default." },
     { key = "farm",        group = "Items",     label = "Farm",              desc = "A bar with what your farming is worth per hour: the coin and items that landed in your bags, at auction or vendor price. Off by default." },
     { key = "bankwide",    group = "Items",     label = "Wide Bank",         desc = "The bank shows every slot at once: the slots of the extra pages sit in more columns to the right, and the page tabs are gone." },
     { key = "playtime",    group = "Items",     label = "Playtime",          desc = "Remembers /played for every character; /ur played opens a window with a bar per character and the total." },
@@ -271,6 +273,7 @@ local function PrintHelp()
     print("  /ur bank: print what Wide Bank saw and did the last time it laid out the bank")
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur poison: print poison reminder diagnostics (what each hand holds, what the client said, why the icon is or is not shown)")
+    print("  /ur wish: open the wishlist window (the materials each character uses)")
     print("  /ur farmwin: open the farm session window (sources, log, history)")
     print("  /ur farminfo: print farm diagnostics (session, values, which chat lines were understood)")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
@@ -308,6 +311,7 @@ local function NotifyModules()
     if UlRemedy.RefreshReminders then UlRemedy.RefreshReminders() end
     if UlRemedy.RefreshPoisonReminder then UlRemedy.RefreshPoisonReminder() end
     if UlRemedy.RefreshFarm then UlRemedy.RefreshFarm() end
+    if UlRemedy.RefreshWishlist then UlRemedy.RefreshWishlist() end
     if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
     if UlRemedy.RefreshOptions then UlRemedy.RefreshOptions() end
 end
@@ -403,6 +407,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "poison" then
         if UlRemedy.PoisonReminderDebug then UlRemedy.PoisonReminderDebug() end
+        return
+    end
+    if cmd == "wish" then
+        if UlRemedy.ToggleWishlistWindow then UlRemedy.ToggleWishlistWindow() end
         return
     end
     if cmd == "farmwin" then

@@ -51,6 +51,14 @@ local function InitCharacter()
     end
     rec.name = name
     rec.realm = realm
+    -- Forever characters have a surname, the second value of UnitName
+    -- (verified by probe 12.12.2026). Mail needs "Name Surname". An empty
+    -- string means read and none; nil means not logged in since this was
+    -- added.
+    local _, surname = UnitName("player")
+    if type(surname) == "string" and not (issecretvalue and issecretvalue(surname)) then
+        rec.surname = surname
+    end
     rec.class = select(2, UnitClass("player"))
     rec.faction = UnitFactionGroup("player")
     rec.level = UnitLevel("player")
@@ -221,6 +229,16 @@ local function CountsFor(itemID)
     local account = DB.account.bank[itemID] or 0
     return rows, account, total + account
 end
+
+-- What other modules (Wishlist) read: the characters with their bags and
+-- bank counts, their colored names and an item's name and icon.
+UlRemedy.Inventory = {
+    Chars = function() return DB and SortedChars() or {} end,
+    CharKey = CharKey,
+    MyKey = function() return (CharKey()) end,
+    ColoredName = ColoredName,
+    ItemDisplay = function(itemID) return ItemDisplay(itemID) end,
+}
 
 ------------------------------------------------------------------------
 -- Tooltip

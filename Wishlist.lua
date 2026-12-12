@@ -18,7 +18,9 @@
 -- Tracker (UlRemedy.Inventory), so that module must be on. Its numbers
 -- for another character are from that character's last login, and its
 -- bank from the last bank visit there. Lists live in their own saved
--- variable (UlRemedyForeverWishlistDB). WishlistBank.lua marks the bank.
+-- variable (UlRemedyForeverWishlistDB), together with the ledger of what
+-- has been mailed to whom (see Wishlist.RecordSent). WishlistBank.lua
+-- marks the bank and WishlistMail.lua fills in mail.
 
 local Wishlist = {}
 UlRemedy.Wishlist = Wishlist
@@ -100,6 +102,46 @@ function Wishlist.Users(itemID)
         end
     end
     return all, others
+end
+
+-- Who an item lying with you should go to: the others who use it, unless
+-- the character you are playing uses it too. Then it is where it belongs
+-- and goes nowhere.
+function Wishlist.Receivers(itemID)
+    local all, others = Wishlist.Users(itemID)
+    if #all > #others then return {} end
+    return others
+end
+
+-- The ledger behind the even split: how much of an item has been mailed
+-- to each character, DB.sent[itemID][charKey]. A character with no entry
+-- counts as level with the one who has received least, so a newcomer to
+-- an item does not get everything until it has "caught up".
+function Wishlist.SentTotals(itemID, recs)
+    local sent = DB and DB.sent[itemID] or {}
+    local low
+    for _, rec in ipairs(recs) do
+        local n = sent[rec.key]
+        if type(n) == "number" and (low == nil or n < low) then low = n end
+    end
+    local out = {}
+    for _, rec in ipairs(recs) do
+        out[rec.key] = type(sent[rec.key]) == "number" and sent[rec.key] or (low or 0)
+    end
+    return out
+end
+
+function Wishlist.RecordSent(itemID, key, count)
+    if not DB or type(count) ~= "number" or count <= 0 then return end
+    local users = Wishlist.Users(itemID)
+    local totals = Wishlist.SentTotals(itemID, users)
+    if totals[key] == nil then return end   -- not on that character's list
+    totals[key] = totals[key] + count
+    -- Keep the numbers small: only the differences matter.
+    local low
+    for _, n in pairs(totals) do if low == nil or n < low then low = n end end
+    for k, n in pairs(totals) do totals[k] = n - low end
+    DB.sent[itemID] = totals
 end
 
 -- The item IDs on a character's list, by name.
@@ -492,6 +534,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         if type(UlRemedyForeverWishlistDB) ~= "table" then UlRemedyForeverWishlistDB = {} end
         DB = UlRemedyForeverWishlistDB
         if type(DB.lists) ~= "table" then DB.lists = {} end
+        if type(DB.sent) ~= "table" then DB.sent = {} end
     elseif event == "PLAYER_LOGIN" then
         HookTooltips()
         -- Every modified click on an item ends here (bags, bank, chat links).

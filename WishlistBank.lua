@@ -4,8 +4,9 @@
 -- gets a frame in that character's class color, and a panel to the right
 -- of the bank adds it up: one heading per character, under it what lies
 -- in this bank for them. An item that is on the list of the character you
--- are playing is left alone, it is where it belongs. An item two others
--- use is listed under both.
+-- are playing is left alone, also when others use it too: it is where it
+-- belongs. An item two others use is listed under both; who gets how
+-- much is settled at the mailbox.
 --
 -- A click on a character's heading takes that character's items out of
 -- the bank into your bags, and "All" takes out everything listed. It
@@ -78,7 +79,7 @@ local function MarkSlots()
         if on and button.bankTabID and button.containerSlotID then
             local itemID = C_Container.GetContainerItemID(button.bankTabID, button.containerSlotID)
             if type(itemID) == "number" then
-                local _, others = Wishlist.Users(itemID)
+                local others = Wishlist.Receivers(itemID)
                 rec = others[1]
             end
         end
@@ -107,7 +108,7 @@ local function Collect()
     end
     local byChar, order = {}, {}
     for itemID, count in pairs(counts) do
-        local _, others = Wishlist.Users(itemID)
+        local others = Wishlist.Receivers(itemID)
         for _, rec in ipairs(others) do
             local group = byChar[rec.key]
             if not group then

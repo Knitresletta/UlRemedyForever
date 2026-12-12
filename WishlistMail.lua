@@ -6,8 +6,14 @@
 -- attaches the stacks, as many as one mail holds. You press Send yourself.
 -- With more stacks than one mail takes, send and click the row again.
 --
--- An item two others use stands on both rows and goes to the one you
--- click. Soulbound items are left out. Nothing is sent for you.
+-- An item several others use is shared out between them, whole stacks at
+-- a time: each stack goes to the one who has been mailed least of that
+-- item so far, so a single stack alternates and over time they end up
+-- level. Each row shows and attaches only that character's share. The
+-- ledger (Wishlist.RecordSent) is written when a mail has actually been
+-- sent, from what was attached to it. An item the character you are
+-- playing uses itself is left out. So are soulbound items. Nothing is
+-- sent for you.
 --
 -- The recipient is written "Name Surname". The surname is read by the
 -- Inventory Tracker when a character logs in; until a character has been
@@ -56,25 +62,66 @@ end
 -- What lies in the bags, per character who uses it
 ------------------------------------------------------------------------
 
+local writing   -- what the mail being written will add to the ledger: { key, items = { [itemID] = count } }
+
 -- { { rec, stacks = { { bag, slot, itemID, count } }, items = { { itemID, count, name } } } }
 local function Collect()
-    local byChar, order = {}, {}
+    -- Every stack in the bags of an item that should go somewhere.
+    local byItem, receivers = {}, {}
     for bag = 0, LastBag() do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             if info and type(info.itemID) == "number" and not info.isBound then
-                local _, others = Wishlist.Users(info.itemID)
-                local count = type(info.stackCount) == "number" and info.stackCount or 1
-                for _, rec in ipairs(others) do
-                    local group = byChar[rec.key]
-                    if not group then
-                        group = { rec = rec, stacks = {}, counts = {}, items = {} }
-                        byChar[rec.key] = group
-                        order[#order + 1] = group
-                    end
-                    group.stacks[#group.stacks + 1] = { bag = bag, slot = slot, itemID = info.itemID, count = count }
-                    group.counts[info.itemID] = (group.counts[info.itemID] or 0) + count
+                local recs = receivers[info.itemID]
+                if recs == nil then
+                    recs = Wishlist.Receivers(info.itemID)
+                    receivers[info.itemID] = recs
                 end
+                if #recs > 0 then
+                    byItem[info.itemID] = byItem[info.itemID] or {}
+                    table.insert(byItem[info.itemID], { bag = bag, slot = slot, itemID = info.itemID,
+                        count = type(info.stackCount) == "number" and info.stackCount or 1 })
+                end
+            end
+        end
+    end
+    local byChar, order = {}, {}
+    local function Give(rec, stack)
+        local group = byChar[rec.key]
+        if not group then
+            group = { rec = rec, stacks = {}, counts = {}, items = {} }
+            byChar[rec.key] = group
+            order[#order + 1] = group
+        end
+        group.stacks[#group.stacks + 1] = stack
+        group.counts[stack.itemID] = (group.counts[stack.itemID] or 0) + stack.count
+    end
+    for itemID, stacks in pairs(byItem) do
+        local recs = receivers[itemID]
+        if #recs == 1 then
+            for _, stack in ipairs(stacks) do Give(recs[1], stack) end
+        else
+            -- Largest stack first, each to the one with least so far. What
+            -- is attached to the mail being written counts as received.
+            local totals = Wishlist.SentTotals(itemID, recs)
+            if writing and writing.items[itemID] and totals[writing.key] then
+                totals[writing.key] = totals[writing.key] + writing.items[itemID]
+            end
+            table.sort(stacks, function(a, b)
+                if a.count ~= b.count then return a.count > b.count end
+                if a.bag ~= b.bag then return a.bag < b.bag end
+                return a.slot < b.slot
+            end)
+            for _, stack in ipairs(stacks) do
+                local best
+                for _, rec in ipairs(recs) do
+                    if not best or totals[rec.key] < totals[best.key]
+                        or (totals[rec.key] == totals[best.key] and (rec.name or "") < (best.name or "")) then
+                        best = rec
+                    end
+                end
+                totals[best.key] = totals[best.key] + stack.count
+                Give(best, stack)
             end
         end
     end
@@ -84,6 +131,10 @@ local function Collect()
             group.items[#group.items + 1] = { itemID = itemID, count = count, name = UlRemedy.Inventory.ItemDisplay(itemID) }
         end
         table.sort(group.items, function(a, b) return a.name < b.name end)
+        table.sort(group.stacks, function(a, b)
+            if a.bag ~= b.bag then return a.bag < b.bag end
+            return a.slot < b.slot
+        end)
     end
     return order
 end
@@ -135,6 +186,10 @@ local function Fill(group)
                     left = left + 1
                 else
                     attached = attached + 1
+                    if not writing or writing.key ~= group.rec.key then
+                        writing = { key = group.rec.key, items = {} }
+                    end
+                    writing.items[stack.itemID] = (writing.items[stack.itemID] or 0) + stack.count
                 end
             else
                 left = left + 1
@@ -265,14 +320,70 @@ end
 
 Wishlist.OnChange(Refresh)
 
+-- The ledger is written from the mail that went out: who it was to and
+-- what was attached, read at the moment Send is pressed and booked when
+-- the server says it was sent. That also covers a mail you filled in by
+-- hand. If the attachments cannot be read, what this panel attached is
+-- used instead.
+local outgoing
+
+local function KeyOfRecipient(text)
+    if type(text) ~= "string" then return nil end
+    text = text:lower()
+    for _, rec in ipairs(Wishlist.Chars()) do
+        local to = Recipient(rec)
+        if to and to:lower() == text then return rec.key end
+    end
+    return nil
+end
+
+local function OnSendMail(recipient)
+    outgoing = nil
+    if not Enabled() then return end
+    local key = KeyOfRecipient(recipient)
+    if not key then return end
+    local items, any = {}, false
+    if GetSendMailItem then
+        for i = 1, MaxAttachments() do
+            local _, itemID, _, count = GetSendMailItem(i)
+            if type(itemID) == "number" and type(count) == "number" then
+                items[itemID] = (items[itemID] or 0) + count
+                any = true
+            end
+        end
+    end
+    if not any and writing and writing.key == key then items = writing.items end
+    outgoing = { key = key, items = items }
+end
+
 local frame = CreateFrame("Frame", "UlRemedyWishlistMailFrame")
+frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("MAIL_SHOW")
 frame:RegisterEvent("MAIL_CLOSED")
 frame:RegisterEvent("MAIL_SEND_SUCCESS")
 frame:RegisterEvent("BAG_UPDATE_DELAYED")
 frame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        if SendMail then
+            hooksecurefunc("SendMail", function(recipient)
+                local ok, err = pcall(OnSendMail, recipient)
+                if not ok then Print("wishlist at the mailbox: " .. tostring(err)) end
+            end)
+        end
+        return
+    end
+    if event == "MAIL_SEND_SUCCESS" then
+        if outgoing then
+            for itemID, count in pairs(outgoing.items) do Wishlist.RecordSent(itemID, outgoing.key, count) end
+        end
+        outgoing, writing = nil, nil
+    elseif event == "MAIL_CLOSED" then
+        outgoing, writing = nil, nil
+    end
     if event == "MAIL_SHOW" or MailShown() then Refresh() end
 end)
+
+Wishlist.MailOnSend = OnSendMail
 
 -- For the headless test.
 Wishlist.MailCollect = Collect

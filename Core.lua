@@ -24,6 +24,7 @@ local DEFAULTS = {
     transports  = true,
     zonelevels  = true,
     dungeons    = true,
+    dungeonquests = false,
     rolls       = true,
     rollanchor  = true,
     minimap     = true,
@@ -222,6 +223,7 @@ local FEATURES = {
     { key = "flightpaths", group = "Map",       label = "Flight Paths",      desc = "Every flight master on the world map, undiscovered ones in red." },
     { key = "transports",  group = "Map",       label = "Transports",        desc = "Boats, zeppelins, the tram and portals on the world map." },
     { key = "zonelevels",  group = "Map",       label = "Zone Levels",       desc = "Level range and territory under the zone name on continent maps." },
+    { key = "dungeonquests", group = "Map",     label = "Dungeon Quests",    desc = "A marker on the zone map where a quest for a dungeon can be picked up now. Givers and positions from ForeverChanges. Off by default." },
     { key = "dungeons",    group = "Map",       label = "Dungeon Entrances", desc = "Every dungeon and raid entrance on the world map, with Forever's level range in the tooltip colored for your level." },
 }
 UlRemedy.FEATURE_GROUPS = { "Vendor", "Group", "Quests", "Interface", "Items", "Fishing", "Map" }
@@ -242,6 +244,8 @@ local function PrintHelp()
     print("  /ur fp: print flight path map diagnostics for the current map")
     print("  /ur fpreset: forget this character's known flight paths and sync again")
     print("  /ur zones: print the zone level ranges, colored for your level, and the zone maps the data does not know")
+    print("  /ur dqlist: list every dungeon quest that has a marker for this character now, zone by zone")
+    print("  /ur dquests: print dungeon quest diagnostics (the markers on the open map, what was hidden and why)")
     print("  /ur dungeons: print every dungeon and raid with its Forever level range, colored for your level")
     print("  /ur dpins: print dungeon entrance pin diagnostics for the current map")
     print("  /ur jd: print junk deleter diagnostics")
@@ -291,6 +295,7 @@ local function NotifyModules()
     if UlRemedy.RefreshTransports then UlRemedy.RefreshTransports() end
     if UlRemedy.RefreshZoneLevels then UlRemedy.RefreshZoneLevels() end
     if UlRemedy.RefreshDungeonEntrances then UlRemedy.RefreshDungeonEntrances() end
+    if UlRemedy.RefreshDungeonQuests then UlRemedy.RefreshDungeonQuests() end
     if UlRemedy.CheckJunkDeleter then UlRemedy.CheckJunkDeleter() end
     if UlRemedy.RefreshVendor then UlRemedy.RefreshVendor() end
     if UlRemedy.RefreshLootRolls then UlRemedy.RefreshLootRolls() end
@@ -370,6 +375,14 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "zones" then
         if UlRemedy.ZoneLevelsDebug then UlRemedy.ZoneLevelsDebug() end
+        return
+    end
+    if cmd == "dqlist" then
+        if UlRemedy.DungeonQuestsList then UlRemedy.DungeonQuestsList() end
+        return
+    end
+    if cmd == "dquests" then
+        if UlRemedy.DungeonQuestsDebug then UlRemedy.DungeonQuestsDebug() end
         return
     end
     if cmd == "dungeons" then

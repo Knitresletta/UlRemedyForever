@@ -1,0 +1,29 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+	<Frame name="UlRemedyDungeonQuestPinTemplate" enableMouseMotion="true" enableMouseClicks="false" mixin="UlRemedyDungeonQuestPinMixin" virtual="true">
+		<Size x="21" y="21"/>
+		<Layers>
+			<Layer level="ARTWORK">
+				<Texture parentKey="Texture" atlas="QuestNormal" useAtlasSize="false">
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</Texture>
+			</Layer>
+			<Layer level="OVERLAY">
+				<Texture parentKey="Badge" atlas="Dungeon" useAtlasSize="false">
+					<Size x="11" y="11"/>
+					<Anchors>
+						<Anchor point="BOTTOMRIGHT" x="5" y="-4"/>
+					</Anchors>
+				</Texture>
+			</Layer>
+			<Layer level="HIGHLIGHT">
+				<Texture parentKey="Highlight" atlas="QuestNormal" useAtlasSize="false" alphaMode="ADD" alpha="0.4">
+					<Anchors>
+						<Anchor point="CENTER"/>
+					</Anchors>
+				</Texture>
+			</Layer>
+		</Layers>
+	</Frame>
+</Ui>

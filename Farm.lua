@@ -630,6 +630,29 @@ function Farm.SourceName(key)
     return key
 end
 
+local function BuildRow(key, src, live, market, stamp)
+    local row = { key = key, name = Farm.SourceName(key), kills = src.kills or 0, gathers = src.gathers or 0,
+        coin = src.coin or 0, value = src.coin or 0, items = {} }
+    for itemID, n in pairs(src.items or {}) do
+        local each = UnitValue(itemID, market, stamp)
+        row.items[#row.items + 1] = { id = itemID, n = n, value = each * n }
+        row.value = row.value + each * n
+    end
+    table.sort(row.items, function(a, b) return a.value > b.value end)
+    row.perKill = row.kills > 0 and row.value / row.kills or nil
+    row.perHour = Farm.PerHour(row.value, live.seconds)   -- with the warm-up, so rows add up to the total
+    return row
+end
+
+-- The live session's row for one source key ("c:299"), or nil when the
+-- session has nothing on it. For the mob tooltip (FarmTooltip.lua).
+function Farm.SourceRow(key)
+    local live = Live()
+    local src = live and type(live.sources) == "table" and live.sources[key]
+    if not src then return nil end
+    return BuildRow(key, src, live, Market(), time())
+end
+
 -- One row per source of a session, most valuable first:
 -- { key, name, kills, gathers, coin, value, perKill, perHour, items = { { id, n, value } } }.
 -- perKill is nil without kills, perHour nil before the clock has run.
@@ -639,17 +662,7 @@ function Farm.Sources(session)
     if not live or type(live.sources) ~= "table" then return rows end
     local market, stamp = Market(), time()
     for key, src in pairs(live.sources) do
-        local row = { key = key, name = Farm.SourceName(key), kills = src.kills or 0, gathers = src.gathers or 0,
-            coin = src.coin or 0, value = src.coin or 0, items = {} }
-        for itemID, n in pairs(src.items or {}) do
-            local each = UnitValue(itemID, market, stamp)
-            row.items[#row.items + 1] = { id = itemID, n = n, value = each * n }
-            row.value = row.value + each * n
-        end
-        table.sort(row.items, function(a, b) return a.value > b.value end)
-        row.perKill = row.kills > 0 and row.value / row.kills or nil
-        row.perHour = Farm.PerHour(row.value, live.seconds)   -- with the warm-up, so rows add up to the total
-        rows[#rows + 1] = row
+        rows[#rows + 1] = BuildRow(key, src, live, market, stamp)
     end
     table.sort(rows, function(a, b)
         if a.value ~= b.value then return a.value > b.value end

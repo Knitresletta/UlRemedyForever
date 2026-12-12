@@ -20,7 +20,7 @@ Built for and tested on the Forever client. Data that the addon ships with (leve
 
 ## Bags, bank and your other characters
 
-**Inventory Tracker** remembers gold, bags and bank for every character you log in with. An item's tooltip tells you which of your characters have it and where. `/ur inv` opens a browser where you can look through each character, search by name, and see your gold in total.
+**Inventory Tracker** remembers gold, bags and bank for every character you log in with. An item's tooltip tells you which of your characters have it and where. `/ur inv` opens a browser where you can look through each character, search by name, and see your gold in total. Characters in another ruleset (Normal, PvP, RP, PvP RP) cannot send you anything, so they are shown in grey under a heading of their own and left out of the totals.
 
 **Wishlist** *(off by default)* is for moving materials to the character that uses them. You make a list per character by hand: Alt-click an item and pick a character, or press the Wishlist button on a recipe in the profession window to add everything that recipe needs. From then on:
 
@@ -28,7 +28,7 @@ Built for and tested on the Forever client. Data that the addon ships with (leve
 - at the bank, those items are framed in the character's class color, and a panel takes them out with one click,
 - at the mailbox, a panel addresses a mail to the right character and attaches what you carry for them. You press Send.
 
-When several characters use the same item, the stacks are shared out between them so they end up even over time. Needs Inventory Tracker.
+When several characters use the same item, the stacks are shared out between them so they end up even over time. Characters in another ruleset are not offered, since mail cannot reach them. Needs Inventory Tracker.
 
 **Wide Bank** shows every bank slot at once instead of spreading them over pages. The window grows sideways when you buy bank bags.
 
@@ -143,6 +143,7 @@ Everything else the addon remembers stays in its saved settings on your own mach
 ## Good to know
 
 - **Other characters' numbers are snapshots.** What a character carries is as of its last login, and its bank as of its last bank visit.
+- **Log in once on each character.** Its full name and ruleset are read at login. Until then the wishlist will not fill in mail to it.
 - **Some things have to be seen once.** Flight paths, trainer prices and auction prices fill in as you visit flight masters, trainers and the auction house.
 - **Secure buttons rest in combat.** The game does not let addons change clickable action buttons during combat, so the Poison Bar hides and the auto macros update when the fight is over.
 - **English client.** A few features read English item text and may be incomplete on other languages.

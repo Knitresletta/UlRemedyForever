@@ -42,10 +42,12 @@ local function MailShown()
 end
 
 -- The name the mailbox wants: "Name Surname" (verified by probe). nil
--- when the surname has not been read yet, which takes one login on that
--- character.
+-- when the surname or the ruleset has not been read yet, which takes one
+-- login on that character.
 local function Recipient(rec)
     if type(rec.surname) ~= "string" then return nil end
+    -- Not known to be in your ruleset: no mail is filled in on a guess.
+    if UlRemedy.Inventory.Standing(rec) ~= "same" then return nil end
     if rec.surname == "" then return rec.name end
     return (rec.name or "") .. " " .. rec.surname
 end
@@ -163,7 +165,7 @@ local function Fill(group)
     end
     local to = Recipient(group.rec)
     if not to then
-        Print(string.format("wishlist: the surname of %s is not known yet. Log in on that character once.", group.rec.name or "?"))
+        Print(string.format("wishlist: the full name and ruleset of %s are not known yet. Log in on that character once.", group.rec.name or "?"))
         return
     end
     ClearCursor()
@@ -221,7 +223,7 @@ local function RowTooltip(row)
     if Recipient(group.rec) then
         GameTooltip:AddLine("Click to address a mail to " .. Recipient(group.rec) .. " and attach these.", 0.6, 0.6, 0.6, true)
     else
-        GameTooltip:AddLine("Surname not known yet. Log in on this character once, then it can be mailed from here.", 1, 0.3, 0.3, true)
+        GameTooltip:AddLine("Full name or ruleset not known yet. Log in on this character once, then it can be mailed from here.", 1, 0.3, 0.3, true)
     end
     if #group.stacks > MaxAttachments() then
         GameTooltip:AddLine(string.format("%d stacks, one mail holds %d.", #group.stacks, MaxAttachments()), 0.6, 0.6, 0.6)

@@ -59,6 +59,18 @@ local function InitCharacter()
     if type(surname) == "string" and not (issecretvalue and issecretvalue(surname)) then
         rec.surname = surname
     end
+    -- Forever has four rulesets (Normal, PvP, RP, PvP RP), and characters
+    -- in different ones cannot mail or trade each other. The client gives
+    -- the ruleset as a game mode record ID: 15 on a Normal character and
+    -- 14 on a PvP one (verified by probe 12.12.2026). The raw ID is kept;
+    -- nil means not logged in since this was added.
+    local getMode = C_GameRules and C_GameRules.GetCurrentGameModeRecordID
+    if getMode then
+        local ok, id = pcall(getMode)
+        if ok and type(id) == "number" and not (issecretvalue and issecretvalue(id)) then
+            rec.ruleset = id
+        end
+    end
     rec.class = select(2, UnitClass("player"))
     rec.faction = UnitFactionGroup("player")
     rec.level = UnitLevel("player")
@@ -177,6 +189,44 @@ local function ColoredName(rec)
         math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5), rec.name or "?")
 end
 
+-- How a character stands to the one you are playing: "same" ruleset,
+-- "other" ruleset (nothing can be sent between you), or "unknown" when
+-- either has not been read yet. Unknown is treated as reachable in what
+-- is shown, so nothing vanishes before a character has been logged in.
+local function Standing(rec)
+    if rec == me then return "same" end
+    if not me or me.ruleset == nil or rec.ruleset == nil then return "unknown" end
+    return rec.ruleset == me.ruleset and "same" or "other"
+end
+
+local RULESET_NAMES = {
+    [15] = function() return GDAPI_REALMTYPE_NORMAL or "Normal" end,
+    [14] = function() return GDAPI_REALMTYPE_PVP or "PvP" end,
+}
+
+-- The ruleset's name where it has been verified, its number otherwise.
+local function RulesetName(rec)
+    if rec.ruleset == nil then return "unknown ruleset" end
+    local name = RULESET_NAMES[rec.ruleset]
+    return name and name() or ("ruleset " .. tostring(rec.ruleset))
+end
+
+-- The name as it is shown: class color when reachable, grey with the
+-- ruleset after it when not.
+local function ShownName(rec)
+    if Standing(rec) == "other" then
+        return string.format("|cff808080%s (%s)|r", rec.name or "?", RulesetName(rec))
+    end
+    return ColoredName(rec)
+end
+
+-- "All characters (Normal)": the row adds up only the ruleset you are
+-- in, so it says which. Plain "All characters" until that has been read.
+local function AllLabel()
+    if me and me.ruleset ~= nil then return "All characters (" .. RulesetName(me) .. ")" end
+    return "All characters"
+end
+
 local function ItemDisplay(itemID)
     local rec = DB.items[itemID] or {}
     local name, link, quality, icon = rec.name, rec.link, rec.quality, rec.icon
@@ -209,21 +259,27 @@ local function SortedChars()
         list[#list + 1] = rec
     end
     table.sort(list, function(a, b)
+        local ao, bo = Standing(a) == "other", Standing(b) == "other"
+        if ao ~= bo then return bo end                     -- reachable characters first
+        if ao and a.ruleset ~= b.ruleset then return a.ruleset < b.ruleset end
         if a.realm ~= b.realm then return (a.realm or "") < (b.realm or "") end
         return (a.name or "") < (b.name or "")
     end)
     return list
 end
 
--- Returns rows {rec, bags, bank}, the account bank count and the grand total.
+-- Returns rows {rec, bags, bank, other}, the account bank count and the
+-- total, which leaves out characters in another ruleset: what they hold
+-- cannot reach you.
 local function CountsFor(itemID)
     local rows, total = {}, 0
     for _, rec in ipairs(SortedChars()) do
         local bags = rec.bags[itemID] or 0
         local bank = rec.bank[itemID] or 0
         if bags > 0 or bank > 0 then
-            rows[#rows + 1] = { rec = rec, bags = bags, bank = bank }
-            total = total + bags + bank
+            local other = Standing(rec) == "other"
+            rows[#rows + 1] = { rec = rec, bags = bags, bank = bank, other = other }
+            if not other then total = total + bags + bank end
         end
     end
     local account = DB.account.bank[itemID] or 0
@@ -237,6 +293,8 @@ UlRemedy.Inventory = {
     CharKey = CharKey,
     MyKey = function() return (CharKey()) end,
     ColoredName = ColoredName,
+    Standing = Standing,
+    RulesetName = RulesetName,
     ItemDisplay = function(itemID) return ItemDisplay(itemID) end,
 }
 
@@ -247,25 +305,36 @@ UlRemedy.Inventory = {
 local function AddTooltipLines(tooltip, itemID)
     if not (DB and itemID and UlRemedy.enabled.inventory) then return end
     local rows, account, total = CountsFor(itemID)
-    if total == 0 then return end
+    if total == 0 and #rows == 0 then return end
 
-    tooltip:AddLine(" ")
-    for _, row in ipairs(rows) do
-        local detail
+    local function Detail(row)
         if row.bags > 0 and row.bank > 0 then
-            detail = string.format("%d  (bags %d, bank %d)", row.bags + row.bank, row.bags, row.bank)
+            return string.format("%d  (bags %d, bank %d)", row.bags + row.bank, row.bags, row.bank)
         elseif row.bags > 0 then
-            detail = string.format("%d  (bags)", row.bags)
-        else
-            detail = string.format("%d  (bank)", row.bank)
+            return string.format("%d  (bags)", row.bags)
         end
-        tooltip:AddDoubleLine(ColoredName(row.rec), detail, 1, 1, 1, 1, 1, 1)
+        return string.format("%d  (bank)", row.bank)
+    end
+    tooltip:AddLine(" ")
+    local reachable = 0
+    for _, row in ipairs(rows) do
+        if not row.other then
+            reachable = reachable + 1
+            tooltip:AddDoubleLine(ColoredName(row.rec), Detail(row), 1, 1, 1, 1, 1, 1)
+        end
     end
     if account > 0 then
         tooltip:AddDoubleLine(ACCOUNT_LABEL, tostring(account), 0.6, 0.8, 1, 1, 1, 1)
     end
-    if #rows + (account > 0 and 1 or 0) > 1 then
+    if reachable + (account > 0 and 1 or 0) > 1 then
         tooltip:AddDoubleLine("Total", tostring(total), 1, 0.82, 0, 1, 1, 1)
+    end
+    -- Characters in another ruleset last, in grey: they have it, but it
+    -- cannot be sent to you.
+    for _, row in ipairs(rows) do
+        if row.other then
+            tooltip:AddDoubleLine(ShownName(row.rec), Detail(row), 1, 1, 1, 0.5, 0.5, 0.5)
+        end
     end
     tooltip:Show()
 end
@@ -308,19 +377,33 @@ local ALL_KEY = "__all"
 
 local function TotalMoney()
     local total = 0
-    for _, rec in pairs(DB.chars) do total = total + (rec.money or 0) end
+    for _, rec in pairs(DB.chars) do
+        if Standing(rec) ~= "other" then total = total + (rec.money or 0) end
+    end
     return total
 end
 
 local function BuildCharList()
     local list = SortedChars()
     local dp = CreateDataProvider()
-    dp:Insert({ key = ALL_KEY, label = "All characters", money = TotalMoney() })
+    dp:Insert({ key = ALL_KEY, label = AllLabel(), money = TotalMoney() })
     for _, rec in ipairs(list) do
-        dp:Insert({ key = rec.key, rec = rec, money = rec.money or 0 })
+        if Standing(rec) ~= "other" then dp:Insert({ key = rec.key, rec = rec, money = rec.money or 0 }) end
     end
     if next(DB.account.bank) then
         dp:Insert({ key = ACCOUNT_KEY, label = ACCOUNT_LABEL })
+    end
+    -- Characters in another ruleset under a heading of their own: they
+    -- can be looked through, but are not part of All characters.
+    local headed = false
+    for _, rec in ipairs(list) do
+        if Standing(rec) == "other" then
+            if not headed then
+                dp:Insert({ header = "Other rulesets" })
+                headed = true
+            end
+            dp:Insert({ key = rec.key, rec = rec, money = rec.money or 0 })
+        end
     end
     return dp
 end
@@ -371,8 +454,10 @@ local function AppendMergedItems(rows, filter)
         end
     end
     for _, rec in ipairs(SortedChars()) do
-        add(rec.bags, "Bags", rec)
-        add(rec.bank, "Bank", rec)
+        if Standing(rec) ~= "other" then
+            add(rec.bags, "Bags", rec)
+            add(rec.bank, "Bank", rec)
+        end
     end
     add(DB.account.bank, "Bank", nil)
 
@@ -438,12 +523,12 @@ local function RefreshWindow()
 
     local label
     if window.selected == ALL_KEY then
-        label = "All characters"
+        label = AllLabel()
     elseif window.selected == ACCOUNT_KEY then
         label = ACCOUNT_LABEL
     else
         local rec = DB.chars[window.selected]
-        label = rec and ColoredName(rec) or "?"
+        label = rec and ShownName(rec) or "?"
     end
     window.status:SetText(string.format("%s: %d item%s", label, count, window.selected == ALL_KEY and "s, all characters added up" or " row(s)"))
 
@@ -469,13 +554,22 @@ local function InitCharRow(button, data)
         hl:SetAllPoints()
         hl:SetColorTexture(1, 1, 1, 0.08)
         button:SetScript("OnClick", function(self)
+            if self.data.header then return end
             window.selected = self.data.key
             RefreshWindow()
         end)
     end
     button.data = data
+    if data.header then
+        button.name:SetText("|cff808080" .. data.header .. "|r")
+        button.gold:SetText("|cff808080not reachable by mail|r")
+        button.sel:Hide()
+        return
+    end
     if data.rec then
-        button.name:SetText(string.format("%s |cffaaaaaa(%d)|r", ColoredName(data.rec), data.rec.level or 0))
+        local shown = Standing(data.rec) == "other" and ShownName(data.rec)
+            or string.format("%s |cffaaaaaa(%d)|r", ColoredName(data.rec), data.rec.level or 0)
+        button.name:SetText(shown)
         button.gold:SetText(UlRemedy.MoneyText(data.money or 0))
     else
         button.name:SetText("|cffffd100" .. data.label .. "|r")

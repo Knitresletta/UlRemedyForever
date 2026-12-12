@@ -72,7 +72,7 @@ function Wishlist.Set(key, itemID, on)
 end
 
 -- The characters to choose between: those the Inventory Tracker knows on
--- this realm (mail does not cross realms), this one first.
+-- this realm and in this ruleset (mail crosses neither), this one first.
 function Wishlist.Chars()
     local inv = Inv()
     if not inv then return {} end
@@ -80,7 +80,9 @@ function Wishlist.Chars()
     local _, _, realm = inv.CharKey()
     local out = {}
     for _, rec in ipairs(inv.Chars()) do
-        if rec.realm == realm then out[#out + 1] = rec end
+        -- A character in another ruleset cannot be mailed, so it is not
+        -- offered anywhere in the wishlist.
+        if rec.realm == realm and inv.Standing(rec) ~= "other" then out[#out + 1] = rec end
     end
     table.sort(out, function(a, b)
         if (a.key == mine) ~= (b.key == mine) then return a.key == mine end

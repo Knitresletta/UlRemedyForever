@@ -71,7 +71,7 @@ local function Update()
     if not button then
         button = CreateFrame("Button", "UlRemedyWishlistRecipeButton", form, "UIPanelButtonTemplate")
         button:SetSize(70, 20)
-        button:SetPoint("TOPRIGHT", form, "TOPRIGHT", -12, -36)
+        button:SetPoint("TOPRIGHT", form, "TOPRIGHT", -12, -48)
         button:SetText("Wishlist")
         button:SetFrameLevel(form:GetFrameLevel() + 10)
         button:SetScript("OnClick", function()

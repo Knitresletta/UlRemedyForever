@@ -437,8 +437,14 @@ function UlRemedy.ToggleWishlistWindow()
         Print("the wishlist needs both Wishlist and Inventory Tracker switched on (/ur wishlist, /ur inventory).")
         return
     end
-    if not window then window = CreateWindow() end
-    window:SetShown(not window:IsShown())
+    if not window then
+        -- A new frame is shown from the start, so the first toggle must
+        -- not flip it to hidden.
+        window = CreateWindow()
+        window:Show()
+    else
+        window:SetShown(not window:IsShown())
+    end
     RefreshWindow()
 end
 

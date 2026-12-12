@@ -52,6 +52,18 @@
 -- low there. Names come with the window, and from the target and the
 -- mouseover for a mob that was killed and never looted.
 --
+-- Everything is booked on the zone as well: the time the clock ran there,
+-- the coin, the items, the kills and gathers, and the sources seen there.
+-- The zone is where the player stands when it happens; a cave's or a
+-- building's own map counts as its zone. A session is not split by zone
+-- (crossing a border, flying over three zones or hearthing to sell would
+-- leave a trail of two-minute sessions): the zone is a division inside
+-- it, and coming back to a zone carries on where it left off. An instance
+-- is a zone of its own, named by the instance and not by the map it lies
+-- under, and each stay in it is a run with its own time and loot, so a
+-- dungeon has a value per run. Walking back in as a ghost continues the
+-- run; a /reload inside does too.
+--
 -- The session also keeps a log of its last receipts, and a finished
 -- session is kept (the newest thirty per character, without the log, with
 -- its value frozen at the prices of the moment it ended).
@@ -90,6 +102,9 @@ local seen = {}          -- [prefix .. guid] = GetTime(), memory only
 local seenPrunedAt = 0
 local lastXP             -- { level, xp, max } at the last XP event
 local windows = {}       -- newest first: { at, closedAt, sources = { { key, items } } }
+local zoneKey            -- where the player is: "m:<uiMapID>" or "i:<instanceID>"
+local needRun = false    -- the instance was entered anew: its next booking opens a run
+local leftAsGhost        -- the instance key that was left dead, to tell a corpse run from a new run
 local lootPatterns, moneyPatterns, coinPatterns
 local cachedTotals, cachedAt
 
@@ -197,7 +212,7 @@ end
 
 local function NewSession()
     return { started = false, paused = false, seconds = 0, coin = 0, items = {}, sources = {}, log = {},
-        lastActive = time() }
+        zones = {}, lastActive = time() }
 end
 
 local function Live()
@@ -214,9 +229,95 @@ function Farm.State()
     return nil
 end
 
-local function AddTime(dt)
+------------------------------------------------------------------------
+-- Zones
+------------------------------------------------------------------------
+
+local function NewBucket()
+    return { seconds = 0, coin = 0, items = {}, kills = 0, gathers = 0 }
+end
+
+-- Where the player is: key, name, whether it is an instance. nil while
+-- the client has no answer (loading screens).
+local function ReadZone()
+    if IsInInstance and GetInstanceInfo then
+        local inside, kind = IsInInstance()
+        if not Secret(inside) and inside and kind ~= "none" then
+            local name, _, _, _, _, _, _, instanceID = GetInstanceInfo()
+            if type(instanceID) == "number" and not Secret(instanceID) then
+                return "i:" .. instanceID, (type(name) == "string" and not Secret(name)) and name or nil, true
+            end
+        end
+    end
+    if not C_Map or not C_Map.GetBestMapForUnit then return nil end
+    local mapID = C_Map.GetBestMapForUnit("player")
+    if type(mapID) ~= "number" or Secret(mapID) then return nil end
+    local info = C_Map.GetMapInfo(mapID)
+    local micro = Enum and Enum.UIMapType and Enum.UIMapType.Micro
+    while info and micro and info.mapType == micro and info.parentMapID and info.parentMapID > 0 do
+        mapID = info.parentMapID
+        info = C_Map.GetMapInfo(mapID)
+    end
+    return "m:" .. mapID, info and info.name or nil, false
+end
+
+-- Follow the player. Entering an instance from somewhere else asks for a
+-- new run, unless it was left as a ghost just before.
+local function UpdateZone()
+    local key, name, instance = ReadZone()
+    if not key then return end
+    if name and db then
+        if type(db.zoneNames) ~= "table" then db.zoneNames = {} end
+        db.zoneNames[key] = name
+    end
+    if key == zoneKey then return end
+    local old = zoneKey
+    zoneKey = key
+    if old and old:sub(1, 2) == "i:" then
+        local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
+        leftAsGhost = (not Secret(dead) and dead) and old or nil
+    end
+    if instance then
+        needRun = old ~= nil and leftAsGhost ~= key
+        leftAsGhost = nil
+    end
+    cachedTotals = nil
+end
+
+-- The current zone's table in a session, made on first use. An instance
+-- zone has runs; the last one is the run in progress.
+local function ZoneOf(live)
+    if not zoneKey then return nil end
+    if type(live.zones) ~= "table" then live.zones = {} end
+    local z = live.zones[zoneKey]
+    if not z then
+        z = NewBucket()
+        z.sources = {}
+        live.zones[zoneKey] = z
+    end
+    if zoneKey:sub(1, 2) == "i:" then
+        if type(z.runs) ~= "table" then z.runs = {} end
+        if needRun or #z.runs == 0 then
+            local run = NewBucket()
+            run.t = time()
+            z.runs[#z.runs + 1] = run
+        end
+        needRun = false
+    end
+    return z
+end
+
+-- Zone and run of the moment, for a tick or a booking.
+local function Here(live)
+    local z = ZoneOf(live)
+    return z, z and z.runs and z.runs[#z.runs] or nil
+end
+
+local function AddTime(dt, z, run)
     local live = Live()
     live.seconds = math.max(0, live.seconds + dt)
+    if z then z.seconds = math.max(0, (z.seconds or 0) + dt) end
+    if run then run.seconds = math.max(0, (run.seconds or 0) + dt) end
 end
 
 -- Take back the ticks after `since`.
@@ -225,7 +326,7 @@ local function RollBack(since)
     for i = #recentTicks, 1, -1 do
         local tick = recentTicks[i]
         if tick.at <= since then break end
-        AddTime(-tick.dt)
+        AddTime(-tick.dt, tick.z, tick.run)
         removed = removed + tick.dt
         recentTicks[i] = nil
     end
@@ -256,10 +357,12 @@ local function Tick()
     local dt = now - (lastTick or now)
     lastTick = now
     live.lastActive = time()
+    UpdateZone()
     CheckAFK()
     if dt <= 0 or Farm.State() then return end
-    AddTime(dt)
-    recentTicks[#recentTicks + 1] = { at = now, dt = dt }
+    local z, run = Here(live)
+    AddTime(dt, z, run)
+    recentTicks[#recentTicks + 1] = { at = now, dt = dt, z = z, run = run }
     while recentTicks[1] and now - recentTicks[1].at > AFK_ROLLBACK_SECONDS + 10 do
         table.remove(recentTicks, 1)
     end
@@ -321,6 +424,25 @@ local function Source(live, key)
     return src
 end
 
+-- Everything a receipt from this source is added to: the source in the
+-- session, the zone, the source within the zone, and the run in progress.
+local function Buckets(live, key)
+    local list = { Source(live, key) }
+    UpdateZone()
+    local z, run = Here(live)
+    if z then
+        local zsrc = z.sources[key]
+        if not zsrc then
+            zsrc = { kills = 0, gathers = 0, coin = 0, items = {} }
+            z.sources[key] = zsrc
+        end
+        list[#list + 1] = z
+        list[#list + 1] = zsrc
+        if run then list[#list + 1] = run end
+    end
+    return list
+end
+
 local function Log(live, entry)
     if type(live.log) ~= "table" then live.log = {} end
     local log = live.log
@@ -380,9 +502,10 @@ local function OnChatLoot(text)
     if not live then return end
     local count = tonumber(args[2]) or 1
     local key = ItemSource(itemID)
-    local src = Source(live, key)
     live.items[itemID] = (live.items[itemID] or 0) + count
-    src.items[itemID] = (src.items[itemID] or 0) + count
+    for _, b in ipairs(Buckets(live, key)) do
+        b.items[itemID] = (b.items[itemID] or 0) + count
+    end
     Log(live, { t = time(), key = key, item = itemID, n = count })
     stats.loot = stats.loot + 1
     Changed()
@@ -400,9 +523,10 @@ local function OnChatMoney(text)
     local live = Receive()
     if not live then return end
     local key = CoinSource()
-    local src = Source(live, key)
     live.coin = live.coin + copper
-    src.coin = src.coin + copper
+    for _, b in ipairs(Buckets(live, key)) do
+        b.coin = (b.coin or 0) + copper
+    end
     Log(live, { t = time(), key = key, coin = copper })
     stats.money = stats.money + 1
     Changed()
@@ -430,8 +554,9 @@ local function Count(field, key)
     local live = Receive()
     if not live then return end
     live[field] = (live[field] or 0) + 1
-    local src = Source(live, key)
-    src[field] = (src[field] or 0) + 1
+    for _, b in ipairs(Buckets(live, key)) do
+        b[field] = (b[field] or 0) + 1
+    end
     Changed()
 end
 
@@ -630,7 +755,7 @@ function Farm.SourceName(key)
     return key
 end
 
-local function BuildRow(key, src, live, market, stamp)
+local function BuildRow(key, src, seconds, market, stamp)
     local row = { key = key, name = Farm.SourceName(key), kills = src.kills or 0, gathers = src.gathers or 0,
         coin = src.coin or 0, value = src.coin or 0, items = {} }
     for itemID, n in pairs(src.items or {}) do
@@ -640,7 +765,7 @@ local function BuildRow(key, src, live, market, stamp)
     end
     table.sort(row.items, function(a, b) return a.value > b.value end)
     row.perKill = row.kills > 0 and row.value / row.kills or nil
-    row.perHour = Farm.PerHour(row.value, live.seconds)   -- with the warm-up, so rows add up to the total
+    row.perHour = Farm.PerHour(row.value, seconds)   -- with the warm-up, so rows add up to the total
     return row
 end
 
@@ -650,19 +775,115 @@ function Farm.SourceRow(key)
     local live = Live()
     local src = live and type(live.sources) == "table" and live.sources[key]
     if not src then return nil end
-    return BuildRow(key, src, live, Market(), time())
+    return BuildRow(key, src, live.seconds, Market(), time())
+end
+
+function Farm.ZoneName(key)
+    local name = db and type(db.zoneNames) == "table" and db.zoneNames[key]
+    if name then return name end
+    local prefix, id = tostring(key):match("^(%a):(%d+)$")
+    return (prefix == "i" and "Instance #" or "Zone #") .. tostring(id or key)
+end
+
+local function BucketValue(b, market, stamp)
+    local value = b.coin or 0
+    for itemID, n in pairs(b.items or {}) do
+        value = value + UnitValue(itemID, market, stamp) * n
+    end
+    return value
+end
+
+-- Sum bucket `from` into `into` (seconds, coin, items, kills, gathers).
+local function Merge(into, from)
+    into.seconds = into.seconds + (from.seconds or 0)
+    into.coin = into.coin + (from.coin or 0)
+    into.kills = into.kills + (from.kills or 0)
+    into.gathers = into.gathers + (from.gathers or 0)
+    for itemID, n in pairs(from.items or {}) do into.items[itemID] = (into.items[itemID] or 0) + n end
+end
+
+-- One row per zone, most valuable first:
+-- { key, name, instance, seconds, value, perHour, kills, gathers, runs, perRun, secondsPerRun }.
+-- scope: nil for the live session, a kept session, or "all" for every
+-- kept session of this character and the live one together. runs,
+-- perRun and secondsPerRun are nil for a zone that is not an instance.
+function Farm.Zones(scope)
+    local sessions
+    if scope == "all" then
+        sessions = { Live() }
+        for _, s in ipairs(Farm.Sessions()) do sessions[#sessions + 1] = s end
+    else
+        sessions = { scope or Live() }
+    end
+    local sums = {}
+    for _, s in ipairs(sessions) do
+        for key, z in pairs(type(s.zones) == "table" and s.zones or {}) do
+            local sum = sums[key]
+            if not sum then
+                sum = NewBucket()
+                sum.runs = 0
+                sums[key] = sum
+            end
+            Merge(sum, z)
+            sum.runs = sum.runs + (type(z.runs) == "table" and #z.runs or 0)
+        end
+    end
+    local rows = {}
+    local market, stamp = Market(), time()
+    for key, sum in pairs(sums) do
+        local instance = key:sub(1, 2) == "i:"
+        local row = { key = key, name = Farm.ZoneName(key), instance = instance, seconds = sum.seconds,
+            kills = sum.kills, gathers = sum.gathers, value = BucketValue(sum, market, stamp) }
+        row.perHour = Farm.PerHour(row.value, row.seconds)
+        if instance and sum.runs > 0 then
+            row.runs = sum.runs
+            row.perRun = row.value / sum.runs
+            row.secondsPerRun = row.seconds / sum.runs
+        end
+        rows[#rows + 1] = row
+    end
+    table.sort(rows, function(a, b)
+        if a.value ~= b.value then return a.value > b.value end
+        return a.key < b.key
+    end)
+    return rows
+end
+
+-- The zone the player is in, for the bar: key, name, and its row in the
+-- live session ({ seconds, value, ... }), or nil for the row when the
+-- session has nothing there yet.
+function Farm.ZoneNow()
+    UpdateZone()
+    if not zoneKey then return nil end
+    local live = Live()
+    local z = live and type(live.zones) == "table" and live.zones[zoneKey]
+    local row
+    if z then
+        row = { seconds = z.seconds or 0, kills = z.kills or 0, gathers = z.gathers or 0,
+            value = BucketValue(z, Market(), time()) }
+        row.runs = type(z.runs) == "table" and #z.runs or nil
+    end
+    return zoneKey, Farm.ZoneName(zoneKey), row
 end
 
 -- One row per source of a session, most valuable first:
 -- { key, name, kills, gathers, coin, value, perKill, perHour, items = { { id, n, value } } }.
 -- perKill is nil without kills, perHour nil before the clock has run.
-function Farm.Sources(session)
+-- zone: only what came from that zone ("m:1446", "i:36"), per hour of the
+-- time spent there.
+function Farm.Sources(session, zone)
     local live = session or Live()
     local rows = {}
-    if not live or type(live.sources) ~= "table" then return rows end
+    if not live then return rows end
+    local sources, seconds = live.sources, live.seconds
+    if zone then
+        local z = type(live.zones) == "table" and live.zones[zone]
+        sources, seconds = z and z.sources, z and z.seconds
+    end
+    if type(sources) ~= "table" then return rows end
     local market, stamp = Market(), time()
-    for key, src in pairs(live.sources) do
-        rows[#rows + 1] = BuildRow(key, src, live, market, stamp)
+    for key, src in pairs(sources) do
+        rows[#rows + 1] = BuildRow(key, src, seconds, market, stamp)
     end
     table.sort(rows, function(a, b)
         if a.value ~= b.value then return a.value > b.value end
@@ -757,6 +978,7 @@ local function InitChar(isInitialLogin)
     end
     if type(c.live.sources) ~= "table" then c.live.sources = {} end   -- a session from before 1.38.0
     if type(c.live.log) ~= "table" then c.live.log = {} end
+    if type(c.live.zones) ~= "table" then c.live.zones = {} end       -- a session from before 1.41.0
     char = c
     lastXP = XPSnapshot()
 end

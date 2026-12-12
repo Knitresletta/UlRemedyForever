@@ -1,5 +1,9 @@
--- Farm window: the farming session in detail. Three tabs over one list.
+-- Farm window: the farming session in detail. Four tabs over one list.
 --
+--   Zones    one row per zone and instance: time there, value, value per
+--            hour, and for an instance the runs and the value per run.
+--            Click a row to see only that zone in the Sources tab. "All
+--            sessions" adds up every kept session and the live one.
 --   Sources  one row per mob, node, chest and the pseudo sources (Fishing,
 --            Group, Other): how many, what it gave, value per kill and per
 --            hour. Hover a row for its items.
@@ -26,14 +30,18 @@ local RATE_REFRESH_SECONDS = 15     -- with no new data, the per-hour column is 
 local MAX_TOOLTIP_ITEMS = 12
 local MAX_COLUMNS = 6
 
-local TABS = { "sources", "log", "history" }
-local TAB_TITLES = { sources = "Sources", log = "Log", history = "History" }
+local TABS = { "sources", "zones", "log", "history" }
+local TAB_TITLES = { sources = "Sources", zones = "Zones", log = "Log", history = "History" }
 
 -- { title, width, justify }; widths add up to the list's inner width.
 local LAYOUTS = {
     sources = {
         { "Source", 196, "LEFT" }, { "Count", 50, "RIGHT" }, { "Value", 92, "RIGHT" },
         { "Per kill", 92, "RIGHT" }, { "Per hour", 92, "RIGHT" },
+    },
+    zones = {
+        { "Zone", 170, "LEFT" }, { "Time", 72, "RIGHT" }, { "Value", 92, "RIGHT" }, { "Per hour", 92, "RIGHT" },
+        { "Per run", 96, "RIGHT" },
     },
     log = {
         { "Time", 48, "LEFT" }, { "What", 204, "LEFT" }, { "Value", 92, "RIGHT" }, { "", 12, "LEFT" },
@@ -48,6 +56,8 @@ local LAYOUTS = {
 local window
 local tab = "sources"
 local viewing            -- a kept session shown in the Sources tab, nil for the live one
+local zoneFilter         -- a zone key: the Sources tab shows only that zone
+local allSessions = false -- the Zones tab adds up every session
 local listPending = false
 local lastListAt = 0
 local lastRevision = -1
@@ -98,6 +108,17 @@ local function RowTooltip(self)
         end
         if row.coin == 0 and #row.items == 0 then GameTooltip:AddLine("Nothing looted from it.", 0.6, 0.6, 0.6) end
         GameTooltip:Show()
+    elseif data.zone then
+        local row = data.zone
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(row.name)
+        GameTooltip:AddDoubleLine("Kills", tostring(row.kills), 0.8, 0.8, 0.8, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Gathers", tostring(row.gathers), 0.8, 0.8, 0.8, 1, 1, 1)
+        if row.runs then
+            GameTooltip:AddDoubleLine("Runs", row.runs .. ", " .. Farm.Duration(row.secondsPerRun) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+        if not allSessions then GameTooltip:AddLine("Click to see only this zone's sources.", 0.7, 0.7, 0.7, true) end
+        GameTooltip:Show()
     elseif data.sessionIndex then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Finished session")
@@ -108,6 +129,14 @@ end
 
 local function RowClick(self, button)
     local data = self.data
+    if data and data.zone then
+        if button == "LeftButton" and not allSessions then
+            zoneFilter = data.zone.key
+            tab = "sources"
+            Refresh(true)
+        end
+        return
+    end
     if not data or not data.sessionIndex then return end
     if button == "RightButton" then
         if IsShiftKeyDown and IsShiftKeyDown() then
@@ -118,6 +147,7 @@ local function RowClick(self, button)
         return
     end
     viewing = Farm.Sessions()[data.sessionIndex]
+    zoneFilter = nil
     tab = "sources"
     Refresh(true)
 end
@@ -163,7 +193,7 @@ end
 ------------------------------------------------------------------------
 
 local function SourceRows(dp)
-    for _, row in ipairs(Farm.Sources(viewing)) do
+    for _, row in ipairs(Farm.Sources(viewing, zoneFilter)) do
         local count = row.kills + row.gathers
         local pseudo = not row.key:find(":", 1, true)
         dp:Insert({
@@ -174,6 +204,21 @@ local function SourceRows(dp)
                 Money(row.value),
                 row.perKill and Money(row.perKill) or "-",
                 row.perHour and Money(row.perHour) or "-",
+            },
+        })
+    end
+end
+
+local function ZoneRows(dp)
+    for _, row in ipairs(Farm.Zones(allSessions and "all" or viewing)) do
+        dp:Insert({
+            layout = "zones", zone = row,
+            text = {
+                row.name,
+                Farm.Duration(row.seconds),
+                Money(row.value),
+                row.perHour and Money(row.perHour) or "-",
+                row.runs and (Money(row.perRun) .. " x" .. row.runs) or "",
             },
         })
     end
@@ -213,6 +258,7 @@ end
 
 local EMPTY_TEXT = {
     sources = "Nothing yet. The first kill, gather or loot starts the session.",
+    zones = "Nothing yet. Sessions from before version 1.41.0 have no zones.",
     log = "Nothing looted in this session yet.",
     history = "No finished sessions. Shift-click N on the bar ends one, and so does a break of ten minutes.",
 }
@@ -222,6 +268,9 @@ local function Summary()
     local rate = Farm.PerHour(t.value, t.seconds)
     local text = (rate and Money(rate) or "-") .. "/h    " .. Money(t.value) .. "    " .. Farm.Duration(t.seconds)
         .. "    " .. t.kills .. " kills    " .. t.gathers .. " gathers"
+    if tab == "sources" and zoneFilter then
+        text = "|cffffd100Only " .. Farm.ZoneName(zoneFilter) .. "|r    " .. text
+    end
     if viewing then
         return "|cffffd100Session ended " .. Stamp("%d.%m %H:%M", viewing.endTime) .. "|r    " .. text
     end
@@ -236,7 +285,10 @@ local function RefreshList()
     lastListAt = GetTime()
     lastRevision = Farm.Revision()
     local dp = CreateDataProvider()
-    if tab == "sources" then SourceRows(dp) elseif tab == "log" then LogRows(dp) else HistoryRows(dp) end
+    if tab == "sources" then SourceRows(dp)
+    elseif tab == "zones" then ZoneRows(dp)
+    elseif tab == "log" then LogRows(dp)
+    else HistoryRows(dp) end
     window.box:SetDataProvider(dp, true)
 
     local layout = LAYOUTS[tab]
@@ -261,7 +313,10 @@ local function RefreshList()
         local b = window.tabs[name]
         if name == tab then b:LockHighlight() else b:UnlockHighlight() end
     end
-    window.back:SetShown(viewing ~= nil)
+    window.back:SetShown(viewing ~= nil or zoneFilter ~= nil)
+    window.back:SetText(zoneFilter and "All zones" or "Back to live")
+    window.scope:SetShown(tab == "zones")
+    window.scope:SetText(allSessions and "This session" or "All sessions")
 end
 
 -- now: rebuild the list at once (a click). Otherwise the summary line is
@@ -276,7 +331,7 @@ Refresh = function(now)
     if now then
         RefreshList()
     elseif Farm.Revision() == lastRevision then
-        if tab == "sources" and not viewing and age >= RATE_REFRESH_SECONDS then RefreshList() end
+        if (tab == "sources" or tab == "zones") and not viewing and age >= RATE_REFRESH_SECONDS then RefreshList() end
     elseif age >= LIST_REFRESH_SECONDS then
         RefreshList()
     elseif not listPending and C_Timer and C_Timer.After then
@@ -319,7 +374,7 @@ local function CreateWindow()
     local prev
     for _, name in ipairs(TABS) do
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(84, 22)
+        b:SetSize(72, 22)
         b:SetText(TAB_TITLES[name])
         if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 14, -56) end
         b:SetScript("OnClick", function()
@@ -334,8 +389,17 @@ local function CreateWindow()
     f.back:SetSize(120, 22)
     f.back:SetPoint("TOPRIGHT", -14, -56)
     f.back:SetText("Back to live")
+    -- One step back at a time: the zone filter first, then the kept session.
     f.back:SetScript("OnClick", function()
-        viewing = nil
+        if zoneFilter then zoneFilter = nil else viewing = nil end
+        Refresh(true)
+    end)
+
+    f.scope = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    f.scope:SetSize(110, 22)
+    f.scope:SetPoint("RIGHT", f.back, "LEFT", -4, 0)
+    f.scope:SetScript("OnClick", function()
+        allSessions = not allSessions
         Refresh(true)
     end)
 

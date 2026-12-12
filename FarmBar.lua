@@ -1,5 +1,7 @@
 -- Farm bar: the small strip that shows the farming session counted in
--- Farm.lua. Value per hour, total value and the session's time, with a
+-- Farm.lua. The numbers on the bar are for the zone you are standing in
+-- (what is this place worth): value per hour, value and time there. The
+-- whole session is in the tooltip. With a
 -- pause button and a button for a new session (Shift-click, so a slip of
 -- the mouse does not throw a session away). Hovering splits the value
 -- into coin, auction value and vendor value, and adds kills, gathers and
@@ -65,12 +67,14 @@ local function Refresh()
     if not show then return end
 
     local state = Farm.State()
-    local t = Farm.Totals()
     if state == "waiting" then
         bar.text:SetText("Farm: " .. STATE_TEXT.waiting)
     else
-        local rate = Farm.PerHour(t.value, t.seconds)
-        local text = (rate and Money(rate) or "-") .. "/h   " .. Money(t.value) .. "   " .. Farm.Duration(t.seconds)
+        -- The zone's numbers; a zone the session has nothing in yet reads zero.
+        local _, _, zone = Farm.ZoneNow()
+        local value, seconds = zone and zone.value or 0, zone and zone.seconds or 0
+        local rate = Farm.PerHour(value, seconds)
+        local text = (rate and Money(rate) or "-") .. "/h   " .. Money(value) .. "   " .. Farm.Duration(seconds)
         if STATE_TEXT[state] then text = text .. "  " .. STATE_TEXT[state] end
         bar.text:SetText(text)
     end
@@ -82,7 +86,19 @@ local function ShowTooltip(self)
     local rate, warming = Farm.PerHour(t.value, t.seconds)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM", 0, -4)
     GameTooltip:SetText("Farm")
-    GameTooltip:AddDoubleLine("Session", Farm.Duration(t.seconds), 0.8, 0.8, 0.8, 1, 1, 1)
+    local _, zoneName, zone = Farm.ZoneNow()
+    if zoneName then
+        local value, seconds = zone and zone.value or 0, zone and zone.seconds or 0
+        local zoneRate = Farm.PerHour(value, seconds)
+        GameTooltip:AddDoubleLine(zoneName, Farm.Duration(seconds), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("  Value here", Money(value), 0.8, 0.8, 0.8, 1, 1, 1)
+        if zoneRate then GameTooltip:AddDoubleLine("  Per hour here", Money(zoneRate), 0.8, 0.8, 0.8, 1, 0.82, 0) end
+        if zone and zone.runs and zone.runs > 0 then
+            GameTooltip:AddDoubleLine("  Runs", zone.runs .. ", " .. Money(value / zone.runs) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+        GameTooltip:AddLine(" ")
+    end
+    GameTooltip:AddDoubleLine("Whole session", Farm.Duration(t.seconds), 1, 0.82, 0, 1, 1, 1)
     GameTooltip:AddDoubleLine("Coin", Money(t.coin), 0.8, 0.8, 0.8, 1, 1, 1)
     GameTooltip:AddDoubleLine("Items at auction price", Money(t.ah), 0.8, 0.8, 0.8, 1, 1, 1)
     GameTooltip:AddDoubleLine("Items at vendor price", Money(t.vendor), 0.8, 0.8, 0.8, 1, 1, 1)

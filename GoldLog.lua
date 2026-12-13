@@ -95,6 +95,28 @@ end
 
 local Keys
 
+-- One time: put right the zeros that 1.49.0 and 1.50.0 wrote at logout.
+-- A point of 0 on a character the tracker last saw with gold is one of
+-- those; it gets the tracker's number, which never came from logout.
+local function RepairLogoutZeros()
+    if DB.repairedLogoutZeros then return end
+    DB.repairedLogoutZeros = true
+    if not Enabled() then return end
+    for _, tracked in ipairs(UlRemedy.Inventory.Chars()) do
+        local rec = tracked.key and DB.chars[tracked.key]
+        local money = tracked.money or 0
+        if rec and money > 0 then
+            for day, value in pairs(rec.days) do
+                if value == 0 then rec.days[day] = money end
+            end
+            for _, point in pairs(rec.hours or {}) do
+                if point.c == 0 then point.c = point.o > 0 and point.o or money end
+                if point.o == 0 then point.o = point.c end
+            end
+        end
+    end
+end
+
 local function Sorted(days)
     local list = {}
     for day in pairs(days) do list[#list + 1] = day end
@@ -283,7 +305,10 @@ local frame = CreateFrame("Frame", "UlRemedyGoldLogFrame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("PLAYER_MONEY")
-frame:RegisterEvent("PLAYER_LOGOUT")
+-- Not PLAYER_LOGOUT: GetMoney() is already 0 then. 1.49.0 and 1.50.0
+-- wrote a point at logout, which set every character played to 0 gold
+-- the moment it logged out and broke the totals (14.12.2026). Every
+-- change of gold is noted as it happens, so nothing is lost without it.
 frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= UlRemedy.name then return end
@@ -293,10 +318,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_LOGIN" then
         -- After the tracker has filed the character and read its ruleset.
         C_Timer.After(3, function()
-            local ok, err = pcall(function() Prune() Seed() Note() end)
+            local ok, err = pcall(function() RepairLogoutZeros() Prune() Seed() Note() end)
             if not ok then print(UlRemedy.name .. ": gold history: " .. tostring(err)) end
         end)
-    else
+    elseif event == "PLAYER_MONEY" then
         pcall(Note)
     end
 end)

@@ -41,6 +41,7 @@ local DEFAULTS = {
     poisonbar = true,
     farm        = false,
     wishlist    = false,
+    goldhistory = true,
 }
 
 local function InitDB()
@@ -217,6 +218,7 @@ local FEATURES = {
     { key = "wishlist",    group = "Items",     label = "Wishlist",          desc = "A hand-made list per character of the materials it uses. Alt-click an item to put it on a character's list. Tooltips say who uses an item, the bank marks and, on a click, takes out what your other characters use, and the mailbox addresses a mail and attaches what you carry for them. Needs Inventory Tracker. Off by default." },
     { key = "farm",        group = "Items",     label = "Farm",              desc = "A bar with what your farming is worth per hour: the coin and items that landed in your bags, at auction or vendor price. Off by default." },
     { key = "bankwide",    group = "Items",     label = "Wide Bank",         desc = "The bank shows every slot at once: the slots of the extra pages sit in more columns to the right, and the page tabs are gone." },
+    { key = "goldhistory", group = "Items",     label = "Gold History",      desc = "Remembers each character's gold day by day; /ur gold opens a graph of gold over time, per character or for all characters in your ruleset. Needs Inventory Tracker." },
     { key = "playtime",    group = "Items",     label = "Playtime",          desc = "Remembers /played for every character; /ur played opens a window with a bar per character and the total." },
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
     { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips, with how often your auctions of the item sold or expired. Warns at the sell panel when a vendor pays more." },
@@ -278,6 +280,7 @@ local function PrintHelp()
     print("  /ur gossip: print the gossip lines of the NPC you are talking to and what Auto Gossip makes of them")
     print("  /ur poison: print poison reminder diagnostics (what each hand holds, what the client said, why the icon is or is not shown)")
     print("  /ur wish: open the wishlist window (the materials each character uses)")
+    print("  /ur gold: open the gold window (gold over time, per character or in total)")
     print("  /ur farmwin: open the farm session window (sources, log, history)")
     print("  /ur farminfo: print farm diagnostics (session, values, which chat lines were understood)")
     print("  /ur pet: print auto pet diagnostics (journal, favorites, what the last attempt saw)")
@@ -317,6 +320,7 @@ local function NotifyModules()
     if UlRemedy.RefreshPoisonBar then UlRemedy.RefreshPoisonBar() end
     if UlRemedy.RefreshFarm then UlRemedy.RefreshFarm() end
     if UlRemedy.RefreshWishlist then UlRemedy.RefreshWishlist() end
+    if UlRemedy.RefreshGoldHistory then UlRemedy.RefreshGoldHistory() end
     if not UlRemedy.sourceStandalone and UlSource and UlSource.OnFeatureChanged then UlSource.OnFeatureChanged() end
     if UlRemedy.RefreshOptions then UlRemedy.RefreshOptions() end
 end
@@ -424,6 +428,14 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "poison" then
         if UlRemedy.PoisonReminderDebug then UlRemedy.PoisonReminderDebug() end
+        return
+    end
+    if cmd == "gold" then
+        if UlRemedy.ToggleGoldWindow then UlRemedy.ToggleGoldWindow() end
+        return
+    end
+    if cmd == "goldinfo" then
+        if UlRemedy.GoldLog then UlRemedy.GoldLog.Debug() end
         return
     end
     if cmd == "wish" then

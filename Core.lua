@@ -219,8 +219,8 @@ local FEATURES = {
     { key = "bankwide",    group = "Items",     label = "Wide Bank",         desc = "The bank shows every slot at once: the slots of the extra pages sit in more columns to the right, and the page tabs are gone." },
     { key = "playtime",    group = "Items",     label = "Playtime",          desc = "Remembers /played for every character; /ur played opens a window with a bar per character and the total." },
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
-    { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips." },
-    { key = "auctionshare", group = "Items",    label = "Price Sharing",     desc = "Swaps auction prices with other UlRemedyForever users on your realm over a hidden chat channel." },
+    { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips, with how often your auctions of the item sold or expired. Warns at the sell panel when a vendor pays more." },
+    { key = "auctionshare", group = "Items",    label = "Price Sharing",     desc = "Swaps auction prices, and how often auctions sold or expired, with other UlRemedyForever users on your realm over a hidden chat channel." },
     { key = "source",      group = "Items",     label = "Sources",           desc = "Remembers where your loot came from (mobs, herbs, ore, chests, fish) and shows it in item tooltips and on the map. /us opens the browser. Off by default." },
     { key = "fishing",     group = "Fishing",   label = "Fishing Key",       desc = "One key equips the best fishing pole in your bags, casts the line and, while your bobber is the soft target, hooks the catch. Set the key under Keybindings > AddOns." },
     { key = "fishsound",   group = "Fishing",   label = "Fishing Sound",     desc = "While the line is out, music and ambience are muted and effects turned up so the splash stands out. Off by default." },
@@ -259,6 +259,8 @@ local function PrintHelp()
     print("  /ur rs: print what the reagent tooltip has learned from profession windows")
     print("  /ur rsreset: forget what the reagent tooltip learned in play")
     print("  /ur ah: print auction price diagnostics (items known, last scan, what the client offers)")
+    print("  /ur ahsales: print what is known about your sold and expired auctions (letters read, names not recognised)")
+    print("  /ur ahlog: save the log of the auction house Post button for troubleshooting")
     print("  /ur ahreset: forget every auction price for this realm and faction")
     print("  /ur ahshare: print price sharing diagnostics (channel, sent, received, peers)")
     print("  /ur rollside: cycle where the loot roll window sits (party frames, chat, free)")
@@ -406,6 +408,14 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "gossip" then
         if UlRemedy.AutoGossipDebug then UlRemedy.AutoGossipDebug() end
+        return
+    end
+    if cmd == "ahlog" then
+        if UlRemedy.AuctionPostLog then UlRemedy.AuctionPostLog() end
+        return
+    end
+    if cmd == "ahsales" then
+        if UlRemedy.AuctionSalesDebug then UlRemedy.AuctionSalesDebug() end
         return
     end
     if cmd == "poisoninfo" then

@@ -40,9 +40,12 @@ When several characters use the same item, the stacks are shared out between the
 
 ## Gold and loot
 
-**Auction Prices** shows what an item last sold for at the auction house, right in its tooltip, with how old that price is. The addon remembers what the auction house shows while you are there; there is no outside price database.
+**Auction Prices** shows the lowest price an item is listed for at the auction house, right in its tooltip, with how old that price is. The addon remembers what the auction house shows while you are there; there is no outside price database. Two things come with it:
 
-**Price Sharing** swaps those prices with other UlRemedyForever users on your realm, so one person's visit to the auction house fills in everyone's tooltips. This is on by default and sends data to other players. The section *What Price Sharing sends* further down says exactly what.
+- **A vendor warning.** When you put something up for sale at a price that, after the auction house's 5% cut, pays no more than a vendor would, a small box under the Post button says so. It never stops you from posting.
+- **Sold or expired.** The addon reads the auction house's letters when you open your mailbox and keeps count of how many of each item you sold and how many came back unsold. The tooltip then says, for example, "Sold 260 of 300 posted (87%)".
+
+**Price Sharing** swaps those prices, and the sold and expired counts, with other UlRemedyForever users on your realm, so one person's visit to the auction house fills in everyone's tooltips. This is on by default and sends data to other players. The section *What Price Sharing sends* further down says exactly what.
 
 **Farm** *(off by default)* is a small bar that tells you what your farming is worth per hour. It counts the coin and items that actually landed in your bags and prices them at auction or vendor value. The bar shows the zone you are standing in; a click opens a window with the session split by zone and by mob, a log of what you got, and your earlier sessions. Dungeons count as zones of their own, with value per run. Kills, gathers and experience per hour are counted too.
 
@@ -113,9 +116,9 @@ When several characters use the same item, the stacks are shared out between the
 Price Sharing is the one feature that sends anything to other players, and it is on by default, so here is exactly what it does.
 
 - **How:** addons cannot use the internet. The addon joins a hidden chat channel and exchanges addon messages there with other UlRemedyForever users. Nothing shows up in your chat.
-- **What is sent:** item ID, lowest buyout price and how old that price is, for prices your character saw at the auction house in the last 24 hours. Your character name goes with every message, as it does with everything sent through chat.
-- **What is never sent:** your gold, what is in your bags or bank, anything about your other characters, and prices you received from others.
-- **What you get:** prices from others appear in tooltips marked "shared", so you can tell them from the ones you saw yourself.
+- **What is sent:** item ID, lowest buyout price and how old that price is, for prices your character saw at the auction house in the last 24 hours. And, when the letters about your own auctions are read at the mailbox: item ID, how many sold and how many expired. Your character name goes with every message, as it does with everything sent through chat.
+- **What is never sent:** your gold, what you sold for or to whom, what is in your bags or bank, anything about your other characters, and anything you received from others.
+- **What you get:** prices from others appear in tooltips marked "shared", so you can tell them from the ones you saw yourself. Sold and expired counts from others are added to your own, and the tooltip says when shared counts are in the sum.
 - **Turning it off:** untick Price Sharing in `/ur`, or type `/ur auctionshare`. The channel is left at once.
 
 Everything else the addon remembers stays in its saved settings on your own machine.

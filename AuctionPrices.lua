@@ -161,16 +161,24 @@ end
 -- The full list (Scan button). Both the retail replicate list and the
 -- classic list return the same positional values.
 --
--- A full list is big (73 000 auctions on the Forever beta) and the client
--- stops an addon that runs too long in one frame ("insecure scripts
--- exceeded execution limit"), so the list is read in chunks, one chunk
--- per frame, and written to the database when the last chunk is done.
+-- A full list is big (73 000 auctions on the Forever beta, 389 000 a
+-- month after launch) and the client stops an addon that runs too long
+-- in one frame ("insecure scripts exceeded execution limit"), so the
+-- list is read a slice per frame and written to the database when the
+-- last slice is done. A slice is measured in time, not in auctions, so
+-- the scan takes what the machine can spare and no more: a fixed count
+-- per frame made the quiet scan take most of a minute on a big list.
 -- The client also fires the list-updated event again after the first
 -- time; only the one we asked for is read.
-local SCAN_CHUNK = 1500         -- auctions per frame when the button was pressed
-local AUTO_CHUNK = 250          -- auctions per frame for the quiet scan on opening
-local scanChunk = SCAN_CHUNK
-local scanJob                   -- { getInfo, source, index, n, batch }
+local SCAN_BUDGET = 10          -- milliseconds per frame when the button was pressed
+local AUTO_BUDGET = 4           -- milliseconds per frame for the quiet scan on opening
+local SCAN_STEP = 100           -- auctions between looks at the clock
+local SCAN_MAX = 4000           -- auctions per frame at most, clock or no clock
+local GONE_AFTER = 2000         -- this many auctions in a row with no item: the list is gone
+local WAIT_FOR_LIST = 120       -- seconds before the button stops waiting for the list
+local scanBudget = SCAN_BUDGET
+local scanJob                   -- { getInfo, source, index, n, batch, empty }
+local scanAskedAt               -- GetTime() of the request we are waiting on
 
 local function FinishScan(job)
     scanJob = nil
@@ -185,21 +193,34 @@ local function FinishScan(job)
     end
 end
 
+local function Clock()
+    return debugprofilestop and debugprofilestop() or nil
+end
+
 local function StepScan()
     local job = scanJob
     if not job then
         frame:SetScript("OnUpdate", nil)
         return
     end
-    local last = math.min(job.index + scanChunk - 1, job.n)
+    local started = Clock()
+    local limit = math.min(job.index + SCAN_MAX - 1, job.n)
+    local last = job.index - 1
     local ok, err = pcall(function()
-        for i = job.index, last do
-            local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = job.getInfo(i)
-            buyout = PlainNumber(buyout)
-            count = PlainNumber(count) or 1
-            if buyout and buyout > 0 and count > 0 then
-                Note(job.batch, itemID, buyout / count, count)
+        while last < limit do
+            local stop = math.min(last + SCAN_STEP, limit)
+            for i = last + 1, stop do
+                local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = job.getInfo(i)
+                if PlainNumber(itemID) then job.empty = 0 else job.empty = job.empty + 1 end
+                buyout = PlainNumber(buyout)
+                count = PlainNumber(count) or 1
+                if buyout and buyout > 0 and count > 0 then
+                    Note(job.batch, itemID, buyout / count, count)
+                end
             end
+            last = stop
+            -- No clock on this client: one step per frame, as slow as it is safe.
+            if not started or Clock() - started >= scanBudget then break end
         end
     end)
     if not ok then
@@ -207,6 +228,16 @@ local function StepScan()
         scanJob = nil
         frame:SetScript("OnUpdate", nil)
         if scanButton then scanButton:SetText("Scan failed") end
+        return
+    end
+    -- The client drops the list (closing the window can do it); reading on
+    -- would only store half a picture as if it were the whole one.
+    if job.empty >= GONE_AFTER then
+        scanJob = nil
+        frame:SetScript("OnUpdate", nil)
+        if scanButton then scanButton:SetText("Scan interrupted") end
+        print(UlRemedy.name .. ": auction scan interrupted at " .. math.floor(100 * last / job.n)
+            .. "%: the list is no longer there. Nothing was stored; keep the auction house open while it reads.")
         return
     end
     job.index = last + 1
@@ -220,7 +251,7 @@ end
 local function ReadFullList(getNum, getInfo, source)
     if scanJob then return end
     local n = getNum() or 0
-    scanJob = { getInfo = getInfo, source = source, index = 1, n = n, batch = NewBatch() }
+    scanJob = { getInfo = getInfo, source = source, index = 1, n = n, batch = NewBatch(), empty = 0 }
     if n == 0 then
         FinishScan(scanJob)
         return
@@ -249,17 +280,36 @@ local function RequestScan(auto)
     if not CanScan() then return end
     lastScanAt = GetTime()
     scanPending = true
-    scanChunk = auto and AUTO_CHUNK or SCAN_CHUNK
+    scanBudget = auto and AUTO_BUDGET or SCAN_BUDGET
+    local asked = lastScanAt
+    scanAskedAt = asked
     if scanButton then
         scanButton:SetText("Scanning...")
         scanButton:Disable()
         C_Timer.After(SCAN_COOLDOWN, function()
-            if scanButton then
+            if scanButton and lastScanAt == asked then
                 scanButton:SetText("Scan prices")
                 scanButton:Enable()
             end
         end)
     end
+    -- The list does not always come (the window was closed first, the
+    -- request was dropped, the server's own cooldown). Without this the
+    -- button said "Scanning..." for fifteen minutes. A list that does
+    -- come late is still read: scanPending stays set.
+    C_Timer.After(WAIT_FOR_LIST, function()
+        if scanPending and scanAskedAt == asked and not scanJob then
+            lastScanAt = nil
+            if scanButton then
+                scanButton:SetText("No list, try again")
+                scanButton:Enable()
+            end
+            if not auto then
+                print(UlRemedy.name .. ": the auction house sent no full list in " .. WAIT_FOR_LIST
+                    .. " seconds. It allows one about every 15 minutes; press Scan to ask again.")
+            end
+        end
+    end)
     local ok, err = pcall(function()
         if C_AuctionHouse and C_AuctionHouse.ReplicateItems then
             C_AuctionHouse.ReplicateItems()
@@ -363,13 +413,17 @@ local function AddLines(tooltip, itemID)
     if not Enabled() or not itemID or not market then return end
     if tooltip.ulRemedyAuctionID == itemID then return end
     local rec = market.items[itemID]
-    if not rec or not rec.p then return end
+    local sales = UlRemedy.AuctionSalesLine and UlRemedy.AuctionSalesLine(itemID)
+    if not (rec and rec.p) and not sales then return end
     tooltip.ulRemedyAuctionID = itemID
-    local count = StackCount(tooltip)
-    MoneyLine(tooltip, "Auction:", rec.p, "(" .. AgeText(rec.at) .. (rec.s and ", shared" or "") .. ")")
-    if count > 1 then
-        MoneyLine(tooltip, "Auction x" .. count .. ":", rec.p * count)
+    if rec and rec.p then
+        local count = StackCount(tooltip)
+        MoneyLine(tooltip, "Auction:", rec.p, "(" .. AgeText(rec.at) .. (rec.s and ", shared" or "") .. ")")
+        if count > 1 then
+            MoneyLine(tooltip, "Auction x" .. count .. ":", rec.p * count)
+        end
     end
+    if sales then tooltip:AddLine(sales, 0.8, 0.8, 0.8) end
     tooltip:Show()
 end
 
@@ -564,3 +618,60 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     end)
     if not ok then Report(err) end
 end)
+
+------------------------------------------------------------------------
+-- Post button log (/ur ahlog)
+--
+-- Posting sometimes needs a fast double click, mostly while a scan runs.
+-- The cause is not known yet. This keeps a short log, in memory only, of
+-- every time the client enables or disables a Post button, every click on
+-- one and every throttle event, each with what the scan was doing then.
+-- /ur ahlog saves it to UlRemedyForeverDB.probe.ahpost for reading.
+-- It only listens; hooksecurefunc does not touch the buttons.
+------------------------------------------------------------------------
+local postLog, postHooked = {}, {}
+local function ScanPhase()
+    return scanJob and "reading" or (scanPending and "waiting") or "idle"
+end
+local function PostNote(what)
+    if #postLog >= 400 then table.remove(postLog, 1) end
+    postLog[#postLog + 1] = ("%.2f %s [%s]"):format(GetTime(), what, ScanPhase())
+end
+local function HookPostButtons()
+    local ah = AuctionHouseFrame
+    if not ah then return end
+    for _, panel in ipairs({ "ItemSellFrame", "CommoditiesSellFrame" }) do
+        local b = type(ah[panel]) == "table" and ah[panel].PostButton
+        if type(b) == "table" and not postHooked[panel] then
+            postHooked[panel] = true
+            if b.SetEnabled then hooksecurefunc(b, "SetEnabled", function(_, on) PostNote(panel .. " SetEnabled " .. tostring(on and true or false)) end) end
+            if b.HookScript then
+                b:HookScript("OnMouseDown", function() PostNote(panel .. " mouse down") end)
+                b:HookScript("OnMouseUp", function() PostNote(panel .. " mouse up") end)
+                b:HookScript("OnClick", function() PostNote(panel .. " CLICK") end)
+            end
+        end
+    end
+end
+local postWatch = CreateFrame("Frame")
+for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+    "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_SHOW_ERROR", "REPLICATE_ITEM_LIST_UPDATE" }) do
+    pcall(postWatch.RegisterEvent, postWatch, event)
+end
+postWatch:SetScript("OnEvent", function(_, event, arg1)
+    if event == "AUCTION_HOUSE_SHOW" then
+        pcall(HookPostButtons)
+        C_Timer.After(1, function() pcall(HookPostButtons) end)
+    end
+    local detail = PlainNumber(arg1)
+    PostNote(event .. (detail and (" " .. detail) or ""))
+end)
+
+function UlRemedy.AuctionPostLog()
+    UlRemedyForeverDB = UlRemedyForeverDB or {}
+    UlRemedyForeverDB.probe = UlRemedyForeverDB.probe or {}
+    UlRemedyForeverDB.probe.ahpost = { at = date("%Y-%m-%d %H:%M:%S"), log = postLog }
+    print(UlRemedy.name .. ": post button log saved, " .. #postLog .. " lines. /reload writes it to disk.")
+end

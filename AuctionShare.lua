@@ -9,7 +9,10 @@
 --   * item ID, lowest buyout per unit and the age of that price, for the
 --     prices this character saw itself at the auction house in the last
 --     24 hours;
---   * a short hello when it joins, naming how fresh its newest price is.
+--   * a short hello when it joins, naming how fresh its newest price is;
+--   * item ID, how many sold and how many expired, for your own auctions
+--     as the letters about them are read at the mailbox (AuctionSales.lua).
+--     No prices and no buyer.
 -- The chat system attaches your character name to every message, as it
 -- does to any chat. Nothing else is sent: no gold, no bags, no bank, no
 -- other characters, and no prices heard from others (those are never
@@ -26,6 +29,10 @@
 --                          the channel after a full scan, whispered on
 --                          request.
 --   E                      end of a whispered dump.
+--   S<id>:<sold>:<expired>,.. auction outcomes, base 36, in items. Only
+--                          what is new since the sender last said so,
+--                          broadcast once and never relayed, so receivers
+--                          can simply add it up.
 -- Messages are at most 250 characters and go out four per second, which is
 -- well under the client's own throttle; a throttled message is retried.
 -- After a full scan the result is broadcast unless someone else's
@@ -379,6 +386,20 @@ local function OnPrices(sender, body, channelKind)
     if channelKind == "CHANNEL" then stats.lastPeerBroadcast = GetTime() end
 end
 
+local function OnSales(body)
+    if not UlRemedy.AuctionSalesMergeShared then return end
+    for entry in body:gmatch("[^,]+") do
+        local a, b, c = entry:match("^([0-9a-z]+):([0-9a-z]+):([0-9a-z]+)$")
+        local itemID, sold, expired = Dec(a), Dec(b), Dec(c)
+        if itemID and sold and expired and itemID > 0 and itemID < MAX_ITEM
+           and UlRemedy.AuctionSalesMergeShared(itemID, sold, expired) then
+            stats.salesIn = (stats.salesIn or 0) + 1
+        else
+            stats.dropped = stats.dropped + 1
+        end
+    end
+end
+
 local function OnAddonMessage(prefix, text, channelKind, sender)
     if prefix ~= PREFIX or not Enabled() then return end
     if SenderName(sender) == MyName() then return end
@@ -395,6 +416,8 @@ local function OnAddonMessage(prefix, text, channelKind, sender)
         OnRequest(sender)
     elseif kind == "D" then
         OnPrices(sender, body, channelKind)
+    elseif kind == "S" and channelKind == "CHANNEL" then
+        OnSales(body)
     end
     -- "E" needs no action.
 end
@@ -411,6 +434,27 @@ function UlRemedy.OnAuctionScanDone(batch)
         return
     end
     QueuePrices("CHANNEL", nil, batch)
+end
+
+-- fresh: itemID -> { s, e }, your own auctions newly counted as sold or
+-- expired. Sent once to the channel; nothing is sent when sharing is off
+-- or the channel is not joined (those counts then stay local).
+function UlRemedy.AuctionShareSales(fresh)
+    if not Enabled() or not joined then return end
+    local parts, len = {}, 0
+    local function flush()
+        if #parts == 0 then return end
+        Enqueue("CHANNEL", nil, "S" .. FactionLetter() .. table.concat(parts, ","))
+        parts, len = {}, 0
+    end
+    for itemID, rec in pairs(fresh) do
+        local entry = Enc(itemID) .. ":" .. Enc(rec.s or 0) .. ":" .. Enc(rec.e or 0)
+        if len + #entry + 1 > MAX_LEN - 2 then flush() end
+        parts[#parts + 1] = entry
+        len = len + #entry + 1
+        stats.salesOut = (stats.salesOut or 0) + 1
+    end
+    flush()
 end
 
 ------------------------------------------------------------------------

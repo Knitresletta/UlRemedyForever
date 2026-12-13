@@ -36,7 +36,7 @@ When several characters use the same item, the stacks are shared out between the
 
 **Reagent Tooltip** adds a line such as "Used by: Alchemy, Engineering" to items that are materials for a profession, with the professions your character knows in green. Cooking materials also say which stat the food gives.
 
-**Gold History** remembers how much gold each character has, day by day, and draws it as a graph: one character, or all characters in your ruleset added up. Pick 7 days, 30 days or everything, and hold the pointer over the line for a day's amount. The graph starts the day you switch it on. `/ur gold` opens it.
+**Gold History** remembers how much gold each character has, day by day, and draws it as a graph: one character, or all characters in your ruleset added up. Pick the last 48 hours (hour by hour), 7 days, 30 days or everything, and hold the pointer over the line for the amount at that point. Under the graph it says what the session you are playing has brought in, and that does not reset at midnight. The graph starts the day you switch it on. `/ur gold` opens it.
 
 **Playtime** remembers `/played` for all your characters and shows it as one bar per character, with the total at the top. `/ur played` opens it.
 

@@ -3,14 +3,15 @@
 -- The numbers come from GoldLog.lua; this file only draws.
 --
 -- Characters to the left (the total first), the period above the graph
--- (7 days, 30 days, everything), and under it what the period came to.
+-- (the last 48 hours by the hour, 7 days, 30 days, everything), and
+-- under it what the period and the session being played came to.
 -- The pointer over the graph gives the day and the amount.
 
 local GoldLog = UlRemedy.GoldLog
 local window
 local selected = GoldLog.ALL
-local span = 30
-local SPANS = { { 7, "7 days" }, { 30, "30 days" }, { nil, "All" } }
+local span = "hours"
+local SPANS = { { "hours", "48 hours" }, { 7, "7 days" }, { 30, "30 days" }, { nil, "All" } }
 
 local function Print(text) print(UlRemedy.name .. ": " .. text) end
 
@@ -39,7 +40,13 @@ end
 local function Draw()
     local f = window
     local graph = f.graph
-    local series = GoldLog.Series(selected, span)
+    local series
+    if span == "hours" then
+        series = GoldLog.HourSeries(selected)
+    else
+        series = GoldLog.Series(selected, span)
+    end
+    local hourly = series and series.unit == "hour"
     for _, line in ipairs(graph.lines) do line:Hide() end
     graph.dot:Hide()
     graph.series = series
@@ -86,14 +93,21 @@ local function Draw()
     end
     f.top:SetText(Gold(top))
     f.bottom:SetText(Gold(bottom))
-    f.from:SetText(GoldLog.DayText(series.first))
-    f.to:SetText("today")
+    f.from:SetText(GoldLog.PointText(series, 1))
+    f.to:SetText(hourly and "now" or "today")
     local change = values[n] - values[1]
-    local sign = change > 0 and "|cff40ff40+" or (change < 0 and "|cffff4040-" or "|cffffffff")
+    local function Signed(amount)
+        local color = amount > 0 and "|cff40ff40+" or (amount < 0 and "|cffff4040-" or "|cffffffff")
+        return color .. UlRemedy.MoneyText(math.abs(amount)) .. "|r"
+    end
+    -- The session being played, whatever period is shown: playing past
+    -- midnight does not reset it.
+    local session = GoldLog.Session(selected)
     f.stats:SetText("Now " .. UlRemedy.MoneyText(values[n])
-        .. "    Change " .. sign .. UlRemedy.MoneyText(math.abs(change)) .. "|r")
-    f.stats2:SetText("Highest " .. UlRemedy.MoneyText(hi) .. "    Lowest " .. UlRemedy.MoneyText(lo)
-        .. "    " .. n .. (n == 1 and " day" or " days"))
+        .. (session and ("    This session " .. Signed(session)) or ""))
+    f.stats2:SetText((hourly and "48 hours " or "Period ") .. Signed(change)
+        .. "    Highest " .. UlRemedy.MoneyText(hi) .. "    Lowest " .. UlRemedy.MoneyText(lo)
+        .. (hourly and "" or ("    " .. n .. (n == 1 and " day" or " days"))))
 end
 
 local function Refresh()
@@ -163,12 +177,12 @@ local function Hover(graph)
     if graph.tipIndex ~= i or not graph.tipShown then
         graph.tipIndex, graph.tipShown = i, true
         GameTooltip:SetOwner(graph, "ANCHOR_CURSOR_RIGHT")
-        GameTooltip:SetText(GoldLog.DayText(series.first + i - 1))
+        GameTooltip:SetText(GoldLog.PointText(series, i))
         GameTooltip:AddLine(UlRemedy.MoneyText(series.values[i]), 1, 1, 1)
         if i > 1 then
             local d = series.values[i] - series.values[i - 1]
             if d ~= 0 then
-                GameTooltip:AddLine((d > 0 and "+" or "-") .. UlRemedy.MoneyText(math.abs(d)) .. " since the day before",
+                GameTooltip:AddLine((d > 0 and "+" or "-") .. UlRemedy.MoneyText(math.abs(d)) .. (series.unit == "hour" and " since the hour before" or " since the day before"),
                     d > 0 and 0.25 or 1, d > 0 and 1 or 0.25, 0.25)
             end
         end
@@ -200,8 +214,8 @@ local function CreateWindow()
 
     for i, s in ipairs(SPANS) do
         local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(70, 20)
-        b:SetPoint("TOPLEFT", 226 + (i - 1) * 74, -34)
+        b:SetSize(74, 20)
+        b:SetPoint("TOPLEFT", 226 + (i - 1) * 78, -34)
         b:SetText(s[2])
         b.span = s[1]
         b:SetScript("OnClick", function(self)

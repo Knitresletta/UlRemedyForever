@@ -14,6 +14,11 @@
 -- the sum of those carried values, which is why it dips for a while when
 -- gold is mailed between characters: it has left the sender, and the
 -- receiver's number is from its last login.
+--
+-- The last 48 hours are also kept by the hour (rec.hours), for the 48
+-- hour view and "this session": what the hour opened with and what it
+-- closed with. Hour points older than 48 hours are dropped at login;
+-- the day points are kept for good.
 
 local GoldLog = {}
 UlRemedy.GoldLog = GoldLog
@@ -38,9 +43,27 @@ function GoldLog.Today() return DayOf(time()) end
 -- The date of a day number, as text.
 function GoldLog.DayText(day) return date("%d.%m.%Y", day * 86400 + 43200) end
 
+local HOURS_KEPT = 48
+-- A stretch without any point this long ends a session. Playing past
+-- midnight does not: "this session" is the evening, not the date.
+local SESSION_GAP = 6
+
+local function HourOf(stamp) return math.floor(stamp / 3600) end
+
 local function Record(key)
     DB.chars[key] = DB.chars[key] or { days = {} }
-    return DB.chars[key]
+    local rec = DB.chars[key]
+    rec.hours = rec.hours or {}
+    return rec
+end
+
+local function Prune()
+    local oldest = HourOf(time()) - HOURS_KEPT
+    for _, rec in pairs(DB.chars) do
+        for hour in pairs(rec.hours or {}) do
+            if hour < oldest then rec.hours[hour] = nil end
+        end
+    end
 end
 
 -- The character being played, now.
@@ -48,7 +71,12 @@ local function Note()
     if not (DB and Enabled()) then return end
     local key = UlRemedy.Inventory.MyKey()
     if not key then return end
-    Record(key).days[DayOf(time())] = GetMoney() or 0
+    local rec = Record(key)
+    local money = GetMoney() or 0
+    rec.days[DayOf(time())] = money
+    local hour = HourOf(time())
+    local point = rec.hours[hour]
+    if point then point.c = money else rec.hours[hour] = { o = money, c = money } end
     if GoldLog.OnChange then GoldLog.OnChange() end
 end
 
@@ -64,6 +92,8 @@ local function Seed()
         end
     end
 end
+
+local Keys
 
 local function Sorted(days)
     local list = {}
@@ -89,12 +119,7 @@ end
 -- last span days.
 function GoldLog.Series(key, span)
     if not DB then return nil end
-    local keys = {}
-    if key == ALL then
-        for _, rec in ipairs(GoldLog.Chars()) do keys[#keys + 1] = rec.key end
-    else
-        keys[1] = key
-    end
+    local keys = Keys(key)
     local today = DayOf(time())
     local first
     local sources = {}
@@ -128,15 +153,127 @@ function GoldLog.Series(key, span)
     return { first = from, values = values, since = first }
 end
 
+function Keys(key)
+    local keys = {}
+    if key == ALL then
+        for _, rec in ipairs(GoldLog.Chars()) do keys[#keys + 1] = rec.key end
+    else
+        keys[1] = key
+    end
+    return keys
+end
+
+-- What a character held at the end of an hour: the last hour point up to
+-- it; before its first hour point, what that point opened with; with no
+-- hour points at all (not played in 48 hours), its last day point.
+local function AtHour(rec, hour)
+    local best, first
+    for h in pairs(rec.hours or {}) do
+        if h <= hour and (not best or h > best) then best = h end
+        if not first or h < first then first = h end
+    end
+    if best then return rec.hours[best].c end
+    if first then return rec.hours[first].o end
+    local day
+    for d in pairs(rec.days) do
+        if not day or d > day then day = d end
+    end
+    return day and rec.days[day] or nil
+end
+
+-- The last 48 hours, one value per hour, for a character key or
+-- GoldLog.ALL. Same shape as Series, with unit = "hour".
+function GoldLog.HourSeries(key)
+    if not DB then return nil end
+    local now = HourOf(time())
+    local from = now - HOURS_KEPT + 1
+    local values, any = {}, false
+    for hour = from, now do values[hour - from + 1] = 0 end
+    for _, k in ipairs(Keys(key)) do
+        local rec = DB.chars[k]
+        if rec then
+            for hour = from, now do
+                local v = AtHour(rec, hour)
+                if v then
+                    any = true
+                    values[hour - from + 1] = values[hour - from + 1] + v
+                end
+            end
+        end
+    end
+    if not any then return nil end
+    return { first = from, values = values, unit = "hour" }
+end
+
+-- What a point of a series is called: the date, or the hour.
+function GoldLog.PointText(series, i)
+    if series.unit == "hour" then return date("%d.%m %H:00", (series.first + i - 1) * 3600) end
+    return GoldLog.DayText(series.first + i - 1)
+end
+
+-- The change over the session being played: back from now to the last
+-- stretch of SESSION_GAP hours without a point, on any of the characters
+-- the key covers. Returns the change and the hour it started, or nil
+-- when the last point is older than that (nothing played lately).
+function GoldLog.Session(key)
+    if not DB then return nil end
+    local keys = Keys(key)
+    local hours, seen = {}, {}
+    for _, k in ipairs(keys) do
+        local rec = DB.chars[k]
+        for h in pairs(rec and rec.hours or {}) do
+            if not seen[h] then
+                seen[h] = true
+                hours[#hours + 1] = h
+            end
+        end
+    end
+    if #hours == 0 then return nil end
+    table.sort(hours)
+    local now = HourOf(time())
+    local start = hours[#hours]
+    if now - start >= SESSION_GAP then return nil end
+    for i = #hours - 1, 1, -1 do
+        if start - hours[i] >= SESSION_GAP then break end
+        start = hours[i]
+    end
+    local before, after = 0, 0
+    for _, k in ipairs(keys) do
+        local rec = DB.chars[k]
+        if rec then
+            after = after + (AtHour(rec, now) or 0)
+            -- What it held going into the session: the hour before it
+            -- started, or what its first hour in the session opened with.
+            local point = rec.hours and rec.hours[start]
+            local held
+            local earlier = false
+            for h in pairs(rec.hours or {}) do if h < start then earlier = true end end
+            if earlier then
+                held = AtHour(rec, start - 1)
+            elseif point then
+                held = point.o
+            else
+                held = AtHour(rec, start)
+            end
+            before = before + (held or 0)
+        end
+    end
+    return after - before, start
+end
+
 function GoldLog.Debug()
     local say = function(text) print("  " .. text) end
     print(UlRemedy.name .. ": gold history " .. (Enabled() and "on" or "off (needs Gold History and Inventory Tracker)"))
     if not DB then return end
-    local chars, points = 0, 0
+    local chars, points, hourPoints = 0, 0, 0
     for _, rec in pairs(DB.chars) do
         chars = chars + 1
         for _ in pairs(rec.days) do points = points + 1 end
+        for _ in pairs(rec.hours or {}) do hourPoints = hourPoints + 1 end
     end
+    local change, start = GoldLog.Session(ALL)
+    say(hourPoints .. " hour points (kept " .. HOURS_KEPT .. " hours); this session: "
+        .. (change and (UlRemedy.MoneyText(math.abs(change)) .. (change < 0 and " down" or " up") .. " since " .. date("%d.%m %H:00", start * 3600)) or "none"))
     say(chars .. " characters, " .. points .. " day points, today is day " .. DayOf(time()) .. " (" .. GoldLog.DayText(DayOf(time())) .. ")")
     local s = GoldLog.Series(ALL)
     if s then say("total: " .. #s.values .. " days from " .. GoldLog.DayText(s.first) .. ", now " .. UlRemedy.MoneyText(s.values[#s.values])) end
@@ -156,7 +293,7 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_LOGIN" then
         -- After the tracker has filed the character and read its ruleset.
         C_Timer.After(3, function()
-            local ok, err = pcall(function() Seed() Note() end)
+            local ok, err = pcall(function() Prune() Seed() Note() end)
             if not ok then print(UlRemedy.name .. ": gold history: " .. tostring(err)) end
         end)
     else

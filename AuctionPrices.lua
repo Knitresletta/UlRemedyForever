@@ -116,9 +116,11 @@ local function Commit(batch, source)
     return n
 end
 
-local function ReadBrowseResults()
+-- added: the results a "more results" answer brought, when the event
+-- carries them; otherwise the whole list is read. Returns the batch.
+local function ReadBrowseResults(added)
     if not (C_AuctionHouse and C_AuctionHouse.GetBrowseResults) then return end
-    local results = C_AuctionHouse.GetBrowseResults()
+    local results = type(added) == "table" and added or C_AuctionHouse.GetBrowseResults()
     if not results then return end
     local batch = NewBatch()
     for _, r in ipairs(results) do
@@ -126,6 +128,7 @@ local function ReadBrowseResults()
         Note(batch, key and key.itemID, r.minPrice, 1)
     end
     Commit(batch, "browse")
+    return batch
 end
 
 local function ReadCommodityResults(itemID)
@@ -180,10 +183,29 @@ local scanBudget = SCAN_BUDGET
 local scanJob                   -- { getInfo, source, index, n, batch, empty }
 local scanAskedAt               -- GetTime() of the request we are waiting on
 
+-- What became of each request for a full list, newest last, kept with
+-- the prices: when it was asked, how long the list took, how many
+-- auctions, or why none came. /ur ah prints it. The server gives no
+-- reason when it sends nothing, so this is how we find out what it does.
+local scanEntry
+local function ScanLog(auto)
+    if not market then return nil end
+    market.scanLog = market.scanLog or {}
+    local log = market.scanLog
+    while #log >= 12 do table.remove(log, 1) end
+    scanEntry = { at = time(), auto = auto and true or nil }
+    log[#log + 1] = scanEntry
+    return scanEntry
+end
+local function ScanMark(key, value)
+    if scanEntry and scanEntry[key] == nil then scanEntry[key] = value end
+end
+
 local function FinishScan(job)
     scanJob = nil
     frame:SetScript("OnUpdate", nil)
     local stored = Commit(job.batch, job.source)
+    if scanEntry then ScanMark("read", time() - scanEntry.at) end
     if market then market.scanned = { at = time(), auctions = job.n, items = stored } end
     print(UlRemedy.name .. ": auction scan read " .. job.n .. " auctions, " .. stored .. " item prices stored.")
     if scanButton then scanButton:SetText("Scanned " .. stored) end
@@ -236,6 +258,7 @@ local function StepScan()
         scanJob = nil
         frame:SetScript("OnUpdate", nil)
         if scanButton then scanButton:SetText("Scan interrupted") end
+        ScanMark("gone", math.floor(100 * last / job.n))
         print(UlRemedy.name .. ": auction scan interrupted at " .. math.floor(100 * last / job.n)
             .. "%: the list is no longer there. Nothing was stored; keep the auction house open while it reads.")
         return
@@ -265,9 +288,232 @@ end
 
 -- The cooldown counts from the last scan this session and from the last
 -- one saved for this realm, so a /reload does not start another.
-local function CanScan()
+------------------------------------------------------------------------
+-- The scan, piece by piece
+--
+-- The server stopped sending the full list (three requests on 13.12.2026
+-- got nothing, one with the window open for three minutes), so the scan
+-- asks the way the window itself does and stores each answer as it
+-- comes. Measured on Forever that day: a page of 500 items answers in
+-- about 0.3 s and the auction house is ready again 0.5 s later, and 60
+-- named items come back in one answer just as fast.
+--   1. The oldest prices we hold, by name, oldest first (SearchForItemKeys).
+--      An item that is not for sale gets no answer; it is marked as looked
+--      for, so it does not stay first in line forever.
+--   2. Everything, page by page (SendBrowseQuery, RequestMoreBrowseResults).
+-- A scan cut short keeps what it stored, and the next one starts with
+-- what is oldest then.
+--
+-- The cost: each request makes the auction house busy for a moment, and
+-- the client switches the Post buttons off while it is. So the scan
+-- stands still while a sell panel is shown. It also uses the same result
+-- list as the Buy tab: it shows there, and your own search ends the scan.
+------------------------------------------------------------------------
+local WALK_OLDEST = 180         -- prices asked for by name before the pages
+local WALK_BATCH = 60           -- items per request by name
+local WALK_ANSWER = 12          -- seconds to wait for an answer
+local WALK_QUIET_EVERY = 15 * 60  -- the quiet scan: this long after a finished one
+local WALK_QUIET_RETRY = 120      -- ... and this long after one that was cut short
+local walk                      -- { auto, oldest, batch, pages, sentAt, asking, browsing, ours, t0 }
+local walker = CreateFrame("Frame")
+
+local function WalkCapable()
+    local ah = C_AuctionHouse
+    return ah and ah.SendBrowseQuery and ah.RequestMoreBrowseResults and ah.HasFullBrowseResults
+        and ah.IsThrottledMessageSystemReady and true or false
+end
+
+local function PriceSort()
+    local order = Enum and Enum.AuctionHouseSortOrder
+    if order and order.Price ~= nil then return { { sortOrder = order.Price, reverseSort = false } } end
+    return {}
+end
+
+local function SellPanelShown()
+    local ah = AuctionHouseFrame
+    if not ah then return false end
+    for _, key in ipairs({ "ItemSellFrame", "CommoditiesSellFrame" }) do
+        local p = ah[key]
+        if type(p) == "table" and p.IsShown and p:IsShown() then return true end
+    end
+    return false
+end
+
+-- Item IDs by how long since we last knew: the price's age, or when it
+-- was last looked for and not found, whichever is later.
+local function OldestItems(n)
+    local list = {}
+    if market then
+        for itemID, rec in pairs(market.items) do
+            if type(itemID) == "number" and type(rec) == "table" then
+                local at = math.max(rec.at or 0, rec.c or 0)
+                list[#list + 1] = { id = itemID, at = at }
+            end
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.at ~= b.at then return a.at < b.at end
+        return a.id < b.id
+    end)
+    local out = {}
+    for i = 1, math.min(n, #list) do out[i] = list[i].id end
+    return out
+end
+
+local function WalkCount(w)
+    local n = 0
+    for _ in pairs(w.batch) do n = n + 1 end
+    return n
+end
+
+-- done: the last page came. Otherwise why is the reason it ended early.
+local function WalkStop(why, done)
+    local w = walk
+    if not w then return end
+    walk = nil
+    walker:SetScript("OnUpdate", nil)
+    local stored = WalkCount(w)
+    local took = math.floor(GetTime() - w.t0 + 0.5)
+    ScanMark("pages", w.pages)
+    ScanMark("items", stored)
+    ScanMark("took", took)
+    if scanButton then scanButton:Enable() end
+    if done then
+        if market then market.scanned = { at = time(), items = stored, pages = w.pages } end
+        if scanButton then scanButton:SetText("Scanned " .. stored) end
+        if not w.auto then
+            print(UlRemedy.name .. ": auction scan stored " .. stored .. " item prices in " .. took .. " seconds.")
+        end
+        if UlRemedy.OnAuctionScanDone then
+            local ok, err = pcall(UlRemedy.OnAuctionScanDone, w.batch)
+            if not ok then Report(err) end
+        end
+    else
+        ScanMark("stop", why)
+        if scanButton then scanButton:SetText("Scan prices") end
+        if not w.auto then
+            print(UlRemedy.name .. ": auction scan stopped (" .. tostring(why) .. "). The " .. stored
+                .. " prices it had stored are kept; the next scan starts with the oldest.")
+        end
+    end
+end
+
+local WalkAnswer
+
+local function WalkTick()
+    local w = walk
+    if not w then return end
+    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return WalkStop("the window was closed") end
+    if w.sentAt then
+        if GetTime() - w.sentAt > WALK_ANSWER then
+            -- Named items that are all gone may get no answer at all;
+            -- that is not a reason to give up on the pages.
+            if w.asking then return WalkAnswer(nil) end
+            WalkStop("no answer from the auction house")
+        end
+        return
+    end
+    if SellPanelShown() then
+        if not w.paused then
+            w.paused = true
+            if scanButton then scanButton:SetText("Paused: selling") end
+        end
+        return
+    end
+    w.paused = nil
+    if not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+    w.ours = true
+    local ok, err = pcall(function()
+        if #w.oldest > 0 then
+            local keys, ids = {}, {}
+            for _ = 1, math.min(WALK_BATCH, #w.oldest) do
+                local itemID = table.remove(w.oldest, 1)
+                ids[#ids + 1] = itemID
+                keys[#keys + 1] = C_AuctionHouse.MakeItemKey(itemID)
+            end
+            w.asking = ids
+            C_AuctionHouse.SearchForItemKeys(keys, PriceSort())
+        elseif not w.browsing then
+            w.browsing = true
+            C_AuctionHouse.SendBrowseQuery({ searchString = "", sorts = PriceSort(), minLevel = 0, maxLevel = 0, filters = {}, itemClassFilters = {} })
+        elseif C_AuctionHouse.HasFullBrowseResults() then
+            w.finished = true
+        else
+            C_AuctionHouse.RequestMoreBrowseResults()
+        end
+    end)
+    w.ours = false
+    if not ok then
+        Report(err)
+        return WalkStop("error")
+    end
+    if w.finished then return WalkStop(nil, true) end
+    w.sentAt = GetTime()
+end
+
+-- An answer to one of our requests; batch is what it held.
+function WalkAnswer(batch)
+    local w = walk
+    if not (w and w.sentAt) then return end
+    w.sentAt = nil
+    w.pages = w.pages + 1
+    for itemID, rec in pairs(batch or {}) do
+        local cur = w.batch[itemID]
+        if not cur or rec.p < cur.p then w.batch[itemID] = rec end
+    end
+    if w.asking then
+        local now = time()
+        for _, itemID in ipairs(w.asking) do
+            local rec = market and market.items[itemID]
+            if rec then rec.c = now end
+        end
+        w.asking = nil
+    end
+    if scanButton then scanButton:SetText("Scanning " .. WalkCount(w)) end
+    if w.browsing and C_AuctionHouse.HasFullBrowseResults() then WalkStop(nil, true) end
+end
+
+-- A list query that is not ours: you searched, or picked a category.
+local function WalkForeignQuery()
+    if walk and not walk.ours then WalkStop("your own search took over the list") end
+end
+
+local function StartWalk(auto)
+    if walk or scanJob then return end
+    if not market then InitRealm() end
+    if not market then return end
+    if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then return end
+    local now = time()
+    if auto then
+        if market.scanned and now - market.scanned.at < WALK_QUIET_EVERY then return end
+        if market.asked and now - market.asked < WALK_QUIET_RETRY then return end
+    end
+    market.asked = now
+    ScanLog(auto)
+    scanEntry.walk = true
+    local oldest = {}
+    if C_AuctionHouse.SearchForItemKeys and C_AuctionHouse.MakeItemKey then oldest = OldestItems(WALK_OLDEST) end
+    walk = { auto = auto, oldest = oldest, batch = NewBatch(), pages = 0, t0 = GetTime() }
+    if scanButton then
+        scanButton:SetText("Scanning...")
+        scanButton:Disable()
+    end
+    walker:SetScript("OnUpdate", function()
+        local ok, err = pcall(WalkTick)
+        if not ok then
+            Report(err)
+            WalkStop("error")
+        end
+    end)
+end
+
+-- pressed: the Scan button. The quiet scan on opening also waits fifteen
+-- minutes from the last request, answered or not, and that is remembered
+-- across /reload: asking again sooner gets nothing from the server.
+local function CanScan(pressed)
     if lastScanAt and GetTime() - lastScanAt < SCAN_COOLDOWN then return false end
     if market and market.scanned and time() - market.scanned.at < SCAN_COOLDOWN then return false end
+    if not pressed and market and market.asked and time() - market.asked < SCAN_COOLDOWN then return false end
     if C_AuctionHouse and C_AuctionHouse.ReplicateItems then return true end
     if QueryAuctionItems and (not CanSendAuctionQuery or CanSendAuctionQuery()) then return true end
     return false
@@ -277,9 +523,15 @@ end
 -- list is then read in smaller chunks so it is not felt even on a weak
 -- machine, at the cost of taking a few seconds longer.
 local function RequestScan(auto)
-    if not CanScan() then return end
+    -- Forever: piece by piece. The full list below is for a client
+    -- without the browse functions.
+    if WalkCapable() then return StartWalk(auto) end
+    if not CanScan(not auto) then return end
     lastScanAt = GetTime()
     scanPending = true
+    if not market then InitRealm() end
+    if market then market.asked = time() end
+    ScanLog(auto)
     scanBudget = auto and AUTO_BUDGET or SCAN_BUDGET
     local asked = lastScanAt
     scanAskedAt = asked
@@ -300,6 +552,7 @@ local function RequestScan(auto)
     C_Timer.After(WAIT_FOR_LIST, function()
         if scanPending and scanAskedAt == asked and not scanJob then
             lastScanAt = nil
+            ScanMark("timeout", WAIT_FOR_LIST)
             if scanButton then
                 scanButton:SetText("No list, try again")
                 scanButton:Enable()
@@ -358,7 +611,7 @@ local function EnsureScanButton()
     scanButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
         GameTooltip:SetText("Scan auction prices")
-        GameTooltip:AddLine("Reads the whole auction list and remembers the lowest buyout per item, for the tooltips. This also happens quietly each time the auction house opens, when the last scan is older than 15 minutes, which is how often the client allows it. Browsing and searching are remembered on their own.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("Goes through the auction house and remembers the lowest price per item, for the tooltips. It takes about a quarter of a minute, starts with the prices that are oldest, and stores as it goes. It shows in the Buy list while it runs; your own search ends it, and it stands still while you are selling. This also happens quietly when the auction house opens and the last scan is older than 15 minutes. Browsing and searching are remembered on their own.", 0.8, 0.8, 0.8, true)
         GameTooltip:Show()
     end)
     scanButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -497,8 +750,10 @@ function UlRemedy.AuctionDebug()
     if market then for _ in pairs(market.items) do items = items + 1 end end
     print(UlRemedy.name .. ": auction prices for " .. RealmKey() .. ": " .. items .. " items known.")
     if market and market.scanned then
-        print("  last full scan " .. AgeText(market.scanned.at) .. ": " .. market.scanned.auctions
-            .. " auctions, " .. market.scanned.items .. " item prices.")
+        print("  last finished scan " .. AgeText(market.scanned.at) .. ": "
+            .. (market.scanned.auctions and (market.scanned.auctions .. " auctions, ") or "")
+            .. tostring(market.scanned.items) .. " item prices"
+            .. (market.scanned.pages and (" in " .. market.scanned.pages .. " requests") or "") .. ".")
     else
         print("  no full scan yet. Press Scan prices in the auction house.")
     end
@@ -511,6 +766,29 @@ function UlRemedy.AuctionDebug()
     api[#api + 1] = "GetAuctionItemInfo " .. (GetAuctionItemInfo and "yes" or "no")
     api[#api + 1] = "GetPrimaryTooltipInfo " .. (GameTooltip.GetPrimaryTooltipInfo and "yes" or "no")
     print("  client: " .. table.concat(api, ", "))
+    if market and market.scanLog and #market.scanLog > 0 then
+        print("  requests for the full list, oldest first:")
+        for _, e in ipairs(market.scanLog) do
+            local parts = { date("%d.%m %H:%M", e.at), e.auto and "on opening" or "button" }
+            if e.walk then
+                parts[#parts + 1] = tostring(e.items or 0) .. " prices in " .. tostring(e.pages or 0) .. " requests"
+                if e.took then parts[#parts + 1] = e.took .. " s" end
+                parts[#parts + 1] = e.stop and ("stopped: " .. e.stop) or (e.took and "finished" or "running")
+            end
+            if e.wait then parts[#parts + 1] = "list after " .. e.wait .. " s, " .. tostring(e.n) .. " auctions" end
+            if e.read then parts[#parts + 1] = "stored after " .. e.read .. " s" end
+            if e.gone then parts[#parts + 1] = "list gone at " .. e.gone .. "%" end
+            if e.err then parts[#parts + 1] = "error " .. tostring(e.err) end
+            if e.closed then parts[#parts + 1] = "window closed after " .. e.closed .. " s" end
+            if e.timeout and not e.wait then parts[#parts + 1] = "no list in " .. e.timeout .. " s" end
+            if not (e.walk or e.wait or e.err or e.closed or e.timeout) then parts[#parts + 1] = "still waiting" end
+            print("    " .. table.concat(parts, ", "))
+        end
+    end
+    if walk then
+        print("  scanning now: " .. WalkCount(walk) .. " prices in " .. walk.pages .. " requests"
+            .. (walk.paused and ", standing still while a sell panel is shown" or "") .. ".")
+    end
     if scanJob then
         print("  reading a full list: " .. (scanJob.index - 1) .. " of " .. scanJob.n .. " auctions so far.")
     end
@@ -567,6 +845,7 @@ for _, event in ipairs({
     "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED",
     "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED",
     "REPLICATE_ITEM_LIST_UPDATE", "AUCTION_ITEM_LIST_UPDATE",
+    "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_BROWSE_FAILURE",
 }) do
     pcall(frame.RegisterEvent, frame, event)
 end
@@ -582,6 +861,11 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "PLAYER_LOGIN" then
         InitRealm()
         HookTooltips()
+        if C_AuctionHouse and hooksecurefunc then
+            for _, fn in ipairs({ "SendBrowseQuery", "SearchForItemKeys", "SearchForFavorites" }) do
+                if type(C_AuctionHouse[fn]) == "function" then hooksecurefunc(C_AuctionHouse, fn, WalkForeignQuery) end
+            end
+        end
         self:UnregisterEvent("PLAYER_LOGIN")
         return
     end
@@ -592,20 +876,32 @@ frame:SetScript("OnEvent", function(self, event, arg1)
             -- The quiet scan: a moment after opening, so the window is up
             -- first; skipped when the last scan is under 15 minutes old.
             C_Timer.After(2, function()
-                if Enabled() and not scanJob then
+                if Enabled() and not scanJob and not walk then
                     local ok, err = pcall(RequestScan, true)
                     if not ok then Report(err) end
                 end
             end)
         elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-            ReadBrowseResults()
+            local batch = ReadBrowseResults(event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and arg1 or nil)
+            WalkAnswer(batch)
+        elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+            WalkStop("the auction house refused the request")
         elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
             ReadCommodityResults(arg1)
         elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
             ReadItemResults(arg1)
+        elseif event == "AUCTION_HOUSE_CLOSED" then
+            if scanPending and scanEntry then ScanMark("closed", time() - scanEntry.at) end
+            WalkStop("the window was closed")
+        elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+            if scanPending and scanEntry then ScanMark("err", PlainNumber(arg1) or "?") end
         elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
             if scanPending and C_AuctionHouse and C_AuctionHouse.GetNumReplicateItems then
                 scanPending = false
+                if scanEntry then
+                    ScanMark("wait", time() - scanEntry.at)
+                    ScanMark("n", PlainNumber(C_AuctionHouse.GetNumReplicateItems()) or 0)
+                end
                 ReadFullList(C_AuctionHouse.GetNumReplicateItems, C_AuctionHouse.GetReplicateItemInfo, "replicate")
             end
         elseif event == "AUCTION_ITEM_LIST_UPDATE" then
@@ -631,7 +927,7 @@ end)
 ------------------------------------------------------------------------
 local postLog, postHooked = {}, {}
 local function ScanPhase()
-    return scanJob and "reading" or (scanPending and "waiting") or "idle"
+    return walk and (walk.paused and "scan paused" or "scanning") or (scanJob and "reading") or (scanPending and "waiting") or "idle"
 end
 local function PostNote(what)
     if #postLog >= 400 then table.remove(postLog, 1) end

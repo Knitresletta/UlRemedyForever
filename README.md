@@ -71,7 +71,7 @@ When several characters use the same item, the stacks are shared out between the
 
 **Enhanced Trainer** adds a Train All button to trainers.
 
-**Trainer Preview** adds a Trainer tab to the spellbook that shows what your class trainer has for you now and what is coming at later levels, with prices once you have visited a trainer. When you level up, a chat line tells you what just became available.
+**Trainer Preview** adds a Trainer tab to the spellbook that shows what your class trainer has for you now and what is coming at later levels. What you have already learned is read from your spellbook, so the list is right without a trainer visit; prices show once you have visited a trainer. When you level up, a chat line tells you what just became available.
 
 **Auto Macro** creates seven macros that always use the best thing you carry: **UR Heal** (your own self-heals, then a Healthstone, then your best healing potion), **UR Mana**, **UR Food**, **UR Drink**, **UR Bandage**, **UR Dynamite** and **UR Bomb**. They update themselves as your bags and level change, so they can stay on your bars. Buff food is never eaten by the macro.
 

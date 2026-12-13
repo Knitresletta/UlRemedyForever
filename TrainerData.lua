@@ -3,7 +3,7 @@
 -- edit by hand.
 --
 -- Source: ForeverChanges, https://foreverchanges.pro/spellbook/<class>/levels
--- Build 1.60.1.70862, fetched 2026-11-08.
+-- Build 1.60.1.71346, fetched 2026-12-13.
 --
 -- UlRemedy.TrainerData.classes[CLASS][name] is a list of levels, one per
 -- rank (index 1 is rank 1). talent = true: rank 1 comes with the talent
@@ -12,8 +12,8 @@
 -- list it from rank 2.
 
 UlRemedy.TrainerData = {
-    build = "1.60.1.70862",
-    fetched = "2026-11-08",
+    build = "1.60.1.71346",
+    fetched = "2026-12-13",
     classes = {
         WARRIOR = {
             ["Battle Shout"] = { 1, 12, 22, 32, 42, 52, 60, starting = true },
@@ -75,7 +75,6 @@ UlRemedy.TrainerData = {
             ["Greater Blessing of Wisdom"] = { 54, 60 },
             ["Hammer of Justice"] = { 8, 24, 40, 54 },
             ["Hammer of Wrath"] = { 44, 52, 60 },
-            ["Hammer of the Righteous"] = { 40, new = true },
             ["Holy Light"] = { 1, 6, 14, 22, 30, 38, 46, 54, 60, starting = true },
             ["Holy Shield"] = { 30, 40, 50, 60, talent = true },
             ["Holy Shock"] = { 30, 40, 48, 56, talent = true },
@@ -99,7 +98,6 @@ UlRemedy.TrainerData = {
             ["Summon Charger"] = { 60 },
             ["Summon Warhorse"] = { 40 },
             ["Turn Undead"] = { 24, 38, 52 },
-            ["Voice of Truth"] = { 20, new = true },
         },
         HUNTER = {
             ["Aimed Shot"] = { 20, 28, 36, 44, 52, 60 },

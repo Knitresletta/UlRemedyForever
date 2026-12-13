@@ -1,14 +1,15 @@
 -- Trainer Preview: what your class trainer has for you, seen from anywhere.
 --
--- The client knows nothing about a trainer's list until you stand at one,
--- so the list is learned there. Every service the trainer shows (name,
--- level requirement, cost, icon) is remembered per class, account-wide,
--- in UlRemedyForeverTrainerDB. A class trainer lists every rank up to the
--- class's maximum with its level, so one visit covers the class. What is
--- learned is another matter: that is remembered per character (db.chars),
--- from that character's own visits. Kept per class until 1.25.1, which
--- gave a new level-3 rogue the learned marks of a level-25 one and hid
--- every rank between them (09.11.2026).
+-- Three sources, each for what it knows (since 1.48.0):
+--   * Which ranks exist and at what level: ForeverChanges' spellbook for
+--     the class (TrainerData.lua, generated).
+--   * What this character has learned: its own spellbook, read live.
+--   * What a rank costs: the trainer, remembered per class by name and
+--     level from visits (UlRemedyForeverTrainerDB). A missing price is
+--     shown as missing, nothing else depends on a visit.
+-- Until 1.48.0 the tab was built from what trainers had listed and
+-- "learned" came from the character's last visit; both went stale and
+-- the tab showed learned ranks and ranks that cannot be learned.
 --
 -- What Forever's trainer API gives (checked 16.10.2026): a name and a
 -- category per service, a level requirement and a cost. No rank text, and
@@ -176,18 +177,6 @@ local function CharData(create)
     return db.chars[key]
 end
 
--- Learned on this character: the trainer listed this rank, or a higher
--- rank of the name, as learned, or (where there is a spell ID) the
--- spellbook has it. Never from another character's visit.
-local function Learned(rec, char)
-    if rec.spellID then
-        if IsSpellKnown and IsSpellKnown(rec.spellID) then return true end
-        if IsPlayerSpell and IsPlayerSpell(rec.spellID) then return true end
-    end
-    local below = char and char.learnedBelow and char.learnedBelow[rec.name]
-    return below ~= nil and (rec.level or 0) < below
-end
-
 -- ForeverChanges' spellbook for the class (TrainerData.lua): for each
 -- spell name a list of levels, one per rank. Nil when the class is not in
 -- it. Prices and learned state never come from here.
@@ -199,17 +188,6 @@ end
 local function CatalogBuild()
     local data = UlRemedy.TrainerData
     return data and data.build or "?"
-end
-
--- The rank the catalog gives a name at a level, or nil when it does not
--- know the name or lists no rank at that level.
-local function CatalogRank(catalog, name, level)
-    local levels = catalog and catalog[name]
-    if not levels then return nil end
-    for i, l in ipairs(levels) do
-        if l == level then return i end
-    end
-    return nil
 end
 
 -- The highest rank of each spell the spellbook holds, by name. Forever's
@@ -241,127 +219,58 @@ local function SpellbookRanks()
     return ranks
 end
 
--- Ranks are derived: the services sharing a name, in level order, are
--- rank 1, 2, 3... Learned ranks often have no record (a learned line
--- comes without a level and cannot be kept), only a count per name from
--- this character's last read (char.learned), and the trainer does not
--- list a starting rank at all, so the spellbook's highest known rank
--- counts too. The unlearned ranks are numbered from the largest of those
--- up. Sets rec.rankNo and rec.rankOf on every record. Clients that give
--- rank text keep it in rec.rank.
---
--- Where the catalog knows the name and has a rank at every level the
--- trainer listed, its numbering wins: it counts the ranks the trainer
--- never lists (starting spells, a rank 1 from a talent). A name the
--- catalog does not know is marked (rec.offCatalog) and numbered the
--- derived way.
-local function AssignRanks(list, char)
-    local known = SpellbookRanks()
-    local catalog = Catalog()
-    local byName = {}
-    for _, rec in pairs(list.spells) do
-        byName[rec.name] = byName[rec.name] or {}
-        table.insert(byName[rec.name], rec)
-    end
-    for name, recs in pairs(byName) do
-        table.sort(recs, function(a, b) return (a.level or 0) < (b.level or 0) end)
-        local levels = catalog and catalog[name]
-        local fromCatalog = levels ~= nil
-        for _, rec in ipairs(recs) do
-            rec.offCatalog = (catalog ~= nil and levels == nil) or nil
-            if fromCatalog and not CatalogRank(catalog, name, rec.level or 0) then fromCatalog = false end
-        end
-        if fromCatalog then
-            for _, rec in ipairs(recs) do
-                rec.rankNo = CatalogRank(catalog, name, rec.level or 0)
-                rec.rankOf = #levels
-            end
-        end
-        local learnedRecs = 0
-        for _, rec in ipairs(recs) do if Learned(rec, char) then learnedRecs = learnedRecs + 1 end end
-        local learned = math.max(learnedRecs, char and char.learned and char.learned[name] or 0, known[name] or 0)
-        local unlearned = #recs - learnedRecs
-        local i, j = 0, 0
-        for _, rec in ipairs(recs) do
-            if not fromCatalog then
-                if Learned(rec, char) then
-                    i = i + 1
-                    rec.rankNo = i
-                else
-                    j = j + 1
-                    rec.rankNo = learned + j
-                end
-                rec.rankOf = learned + unlearned
-            end
-        end
-    end
-end
-
 local function Label(rec)
-    if rec.rank and rec.rank ~= "" then return rec.name .. " (" .. rec.rank .. ")" end
     if (rec.rankOf or 1) > 1 then return rec.name .. " (Rank " .. (rec.rankNo or 1) .. ")" end
     return rec.name
 end
 
--- Returns available (level reached, not known), upcoming (level not
--- reached, not known), both sorted by level then name, the class list
--- (nil before the first trainer visit on any character of the class;
--- upcoming then comes from the catalog alone) and this character's
--- learned marks (nil before its own first visit; nothing counts as
--- learned then).
+-- The highest rank of a name this character holds. The spellbook is the
+-- source: it is the character's own and always current. The trainer's
+-- "learned" lines from this character's last visit are a second opinion
+-- for what the spellbook does not hold (a rogue's poison recipes sit in
+-- the profession window); a trainer never lists a rank 1 that is a
+-- starting spell or comes from a talent, so that one is counted on top.
+local function KnownRank(name, levels, spellbook, char)
+    local fromBook = spellbook[name] or 0
+    local listed = char and char.learned and char.learned[name] or 0
+    if listed > 0 and (levels.starting or levels.talent) then listed = listed + 1 end
+    return math.max(fromBook, listed)
+end
+
+-- What the tab shows, since 1.48.0: the catalog says which ranks exist
+-- and at what level, the spellbook says which of them the character has.
+-- Nothing depends on a trainer visit any more; a visit only adds the
+-- price and the icon (remembered per class, by name and level). Before
+-- 1.48.0 "learned" came from the last visit and the list from whatever a
+-- trainer had shown any character of the class, and both went stale.
+--
+-- A talent spell is listed only when the spellbook holds it: without the
+-- talent no rank of it can be learned.
+--
+-- Returns available (level reached, not known) and upcoming (level not
+-- reached), both sorted by level then name, the class's remembered
+-- trainer lines (nil before any visit) and this character's record.
 local function Compute(level)
     local available, upcoming = {}, {}
     local list = ClassList(false)
     local char = CharData(false)
     local spells = list and list.spells or {}
-    if list then AssignRanks(list, char) end
-
-    -- Highest level at which a service of each name is known. Learning a
-    -- rank makes every lower rank of the same name moot.
-    local knownUpTo = {}
-    for _, rec in pairs(spells) do
-        if Learned(rec, char) then
-            local l = rec.level or 0
-            if (knownUpTo[rec.name] or -1) < l then knownUpTo[rec.name] = l end
-        end
-    end
-    for _, rec in pairs(spells) do
-        local known = knownUpTo[rec.name] ~= nil and (rec.level or 0) <= knownUpTo[rec.name]
-        if not known then
-            if (rec.level or 0) <= level then
-                available[#available + 1] = rec
-            else
-                upcoming[#upcoming + 1] = rec
-            end
-        end
-    end
-
-    -- Ranks above the player's level that no remembered line covers come
-    -- from the catalog, so "coming up" is there before the first trainer
-    -- visit and for ranks a visit missed. Ranks at or below the player's
-    -- level are the trainer's alone: whether they are learned, and what
-    -- they cost, is only known from a visit. Rank 1 of a talent spell comes
-    -- with the talent point, not from a trainer, and is left out.
     local catalog = Catalog()
-    if catalog then
-        local covered, knownRank = {}, {}
-        for _, rec in pairs(spells) do
-            if rec.rankNo then
-                covered[rec.name] = covered[rec.name] or {}
-                covered[rec.name][rec.rankNo] = true
-                if Learned(rec, char) and (knownRank[rec.name] or 0) < rec.rankNo then
-                    knownRank[rec.name] = rec.rankNo
-                end
-            end
-        end
-        local spellbook = SpellbookRanks()
-        for name, levels in pairs(catalog) do
-            local known = math.max(knownRank[name] or 0, spellbook[name] or 0,
-                char and char.learned and char.learned[name] or 0)
+    local spellbook = SpellbookRanks()
+    for name, levels in pairs(catalog or {}) do
+        local known = KnownRank(name, levels, spellbook, char)
+        if not (levels.talent and known == 0) then
             for i, l in ipairs(levels) do
-                if l > level and i > known and not (covered[name] and covered[name][i])
-                    and not (levels.talent and i == 1) then
-                    upcoming[#upcoming + 1] = { name = name, level = l, rankNo = i, rankOf = #levels, catalog = true }
+                if i > known then
+                    local seen = spells[name .. "|" .. l]
+                    local rec = { name = name, level = l, rankNo = i, rankOf = #levels,
+                        cost = seen and seen.cost or nil, icon = seen and seen.icon or nil,
+                        unseen = spellbook[name] == nil or nil }
+                    if l <= level then
+                        available[#available + 1] = rec
+                    else
+                        upcoming[#upcoming + 1] = rec
+                    end
                 end
             end
         end
@@ -521,7 +430,6 @@ local function ScanTrainerUnsafe()
                     if (char.learnedBelow[name] or 0) < l then char.learnedBelow[name] = l end
                 end
             end
-            AssignRanks(list, char)
             list.lastVisit = date("%Y-%m-%d %H:%M")
             list.trainer = UnitName("npc")
             char.lastVisit, char.trainer = list.lastVisit, list.trainer
@@ -581,20 +489,27 @@ end
 
 local function AnnounceLevelUp(level)
     if not Enabled() then return false end
-    local available, _, _, char = Compute(level)
-    local new, total = {}, 0
+    local available = Compute(level)
+    local new, total, unpriced = {}, 0, 0
     for _, rec in ipairs(available) do
         if (rec.level or 0) == level then
             new[#new + 1] = Label(rec)
             total = total + (rec.cost or 0)
+            if not rec.cost then unpriced = unpriced + 1 end
         end
     end
     if #new == 0 then return false end
-    Say(string.format("%d new %s at your class trainer: %s. %s in total, you have %s.",
+    local price
+    if unpriced == #new then
+        price = "Prices show once a trainer has listed them"
+    else
+        price = UlRemedy.MoneyText(total) .. (unpriced > 0 and " or more" or "") .. " in total"
+    end
+    Say(string.format("%d new %s at your class trainer: %s. %s, you have %s.",
         #new, #new == 1 and "ability" or "abilities", table.concat(new, ", "),
-        UlRemedy.MoneyText(total), UlRemedy.MoneyText(GetMoney() or 0)))
+        price, UlRemedy.MoneyText(GetMoney() or 0)))
     local older = #available - #new
-    if older > 0 and char and char.lastVisit then
+    if older > 0 then
         print(string.format("  Plus %d from earlier levels still waiting. The Trainer tab in your spellbook has the list.", older))
     end
     return true
@@ -633,12 +548,8 @@ local function InitRow(button, data)
             else
                 GameTooltip:SetText(Label(rec))
             end
-            if rec.catalog then
-                GameTooltip:AddLine("Level from ForeverChanges (build " .. CatalogBuild()
-                    .. "). Visit your class trainer for the price.", 0.6, 0.6, 0.6, true)
-            elseif rec.offCatalog then
-                GameTooltip:AddLine("Not in ForeverChanges' spellbook for your class, but your trainer listed it.", 1, 0.55, 0, true)
-            end
+            GameTooltip:AddLine("Level and rank from ForeverChanges (build " .. CatalogBuild() .. ")."
+                .. (rec.cost and "" or " The price shows once a class trainer has listed it."), 0.6, 0.6, 0.6, true)
             GameTooltip:Show()
         end)
         button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -660,45 +571,39 @@ local function InitRow(button, data)
             button.icon:Show()
             button.icon:SetTexture(rec.icon)
         else
-            button.icon:Hide() -- a catalog line has no icon until the trainer shows it
+            button.icon:Hide() -- no icon until a trainer has shown the line
         end
-        button.name:SetText(Label(rec) .. (rec.offCatalog and " |cffff8c00*|r" or ""))
+        button.name:SetText(Label(rec))
         button.level:SetText(data.dim and ("|cff999999Level " .. (rec.level or 0) .. "|r") or ("|cff00ff00Level " .. (rec.level or 0) .. "|r"))
-        button.cost:SetText(rec.catalog and "" or UlRemedy.MoneyText(rec.cost or 0))
+        button.cost:SetText(rec.cost and UlRemedy.MoneyText(rec.cost) or "")
     end
 end
 
 local function BuildRows()
     local level = UnitLevel("player") or 1
     local available, upcoming, list, char = Compute(level)
-    local visited = char and char.lastVisit ~= nil
     local rows = {}
-    if not list and #upcoming == 0 then
-        rows[#rows + 1] = { note = true, text = "No trainer visit recorded for this class yet." }
-        rows[#rows + 1] = { note = true, text = "Open your class trainer once and the list fills in." }
+    if not Catalog() then
+        rows[#rows + 1] = { note = true, text = "No spell list for this class." }
         return rows, nil, nil
     end
-    local total = 0
-    for _, rec in ipairs(available) do total = total + (rec.cost or 0) end
-    rows[#rows + 1] = { header = true, text = "Available now (level " .. level .. ")",
-        right = #available > 0 and (UlRemedy.MoneyText(total) .. " in total") or "" }
-    if not list then
-        rows[#rows + 1] = { note = true, text = "No trainer visit recorded for this class yet. Open your class trainer once for prices and what you have learned." }
-    elseif not visited then
-        rows[#rows + 1] = { note = true, text = "This character has not visited a class trainer yet, so every line up to your level is listed, learned or not. Open your class trainer once." }
-    elseif #available == 0 then
+    local total, unpriced = 0, 0
+    for _, rec in ipairs(available) do
+        total = total + (rec.cost or 0)
+        if not rec.cost then unpriced = unpriced + 1 end
+    end
+    local right = ""
+    if #available > 0 and unpriced < #available then
+        right = UlRemedy.MoneyText(total) .. (unpriced > 0 and " or more" or " in total")
+    end
+    rows[#rows + 1] = { header = true, text = "Available now (level " .. level .. ")", right = right }
+    if #available == 0 then
         rows[#rows + 1] = { note = true, text = "Nothing waiting. Everything up to your level is learned." }
     end
     for _, rec in ipairs(available) do rows[#rows + 1] = { rec = rec } end
     rows[#rows + 1] = { header = true, text = "Coming up" }
     if #upcoming == 0 then
-        rows[#rows + 1] = { note = true, text = "Nothing more on the trainer's list." }
-    end
-    for _, rec in ipairs(upcoming) do
-        if rec.offCatalog then
-            rows[#rows + 1] = { note = true, text = "* listed by your trainer, not in ForeverChanges' spellbook for your class" }
-            break
-        end
+        rows[#rows + 1] = { note = true, text = "Nothing more to learn." }
     end
     for _, rec in ipairs(upcoming) do rows[#rows + 1] = { rec = rec, dim = true } end
     return rows, list, char
@@ -707,16 +612,10 @@ end
 local function RefreshPanel()
     if not panel or not panel:IsShown() then return end
     local rows, list, char = BuildRows()
-    local source = Catalog() and (" Levels from ForeverChanges, build " .. CatalogBuild() .. ".") or ""
-    if char and char.lastVisit then
-        panel.sub:SetText("From your trainer visit on " .. char.lastVisit
-            .. (char.trainer and (" (" .. char.trainer .. ")") or "") .. ". Visit again to pick up changes." .. source)
-    elseif list and list.lastVisit then
-        panel.sub:SetText("Trainer list from another character of your class (" .. list.lastVisit .. ")."
-            .. " Visit your class trainer once for what this character has learned." .. source)
-    else
-        panel.sub:SetText(source)
-    end
+    local text = "What you have learned is read from your spellbook."
+    if Catalog() then text = text .. " Levels and ranks from ForeverChanges, build " .. CatalogBuild() .. "." end
+    text = text .. ((list and list.lastVisit) and " Prices from trainer visits." or " Prices show once you have visited a class trainer.")
+    panel.sub:SetText(text)
     local provider = CreateDataProvider(rows)
     panel.box:SetDataProvider(provider, true) -- true: keep the scroll position
 end
@@ -870,63 +769,54 @@ function UlRemedy.TrainerPreviewDebug()
     local available, upcoming, list, char = Compute(level)
     local count = 0
     if list then for _ in pairs(list.spells) do count = count + 1 end end
-    Say(string.format("trainer preview for %s: %d services remembered, %d available now, %d coming up.",
-        ClassKey(), count, #available, #upcoming))
-    print("  class list last extended: " .. tostring(list and list.lastVisit) .. ", trainer: " .. tostring(list and list.trainer))
-    local marks = 0
-    if char then for _ in pairs(char.learnedBelow or {}) do marks = marks + 1 end end
-    print("  this character (" .. CharKey() .. "): visit " .. tostring(char and char.lastVisit) .. ", trainer: "
-        .. tostring(char and char.trainer) .. ", learned marks on " .. marks .. " names")
-    local catalog, catalogCount, offCatalog, fromCatalog = Catalog(), 0, 0, 0
+    Say(string.format("trainer preview for %s, level %d: %d available now, %d coming up.",
+        ClassKey(), level, #available, #upcoming))
+    local catalog, catalogCount = Catalog(), 0
     if catalog then for _ in pairs(catalog) do catalogCount = catalogCount + 1 end end
-    if list then for _, rec in pairs(list.spells) do if rec.offCatalog then offCatalog = offCatalog + 1 end end end
-    for _, rec in ipairs(upcoming) do if rec.catalog then fromCatalog = fromCatalog + 1 end end
-    print(string.format("  catalog (ForeverChanges build %s): %d spells for %s, %d remembered lines not in it, %d coming-up lines from it alone",
-        CatalogBuild(), catalogCount, ClassKey(), offCatalog, fromCatalog))
-    local names, ranked = 0, 0
-    for _, r in pairs(SpellbookRanks()) do names = names + 1 if r > 1 then ranked = ranked + 1 end end
-    print(string.format("  spellbook: %d names read, %d with a rank above 1", names, ranked))
-    print("  spellbook tab: " .. (tab and "built" or "not built") .. ", PlayerSpellsFrame: " .. tostring(PlayerSpellsFrame ~= nil))
-    for _, name in ipairs({ "GetTrainerServiceLevelReq", "GetTrainerServiceCost", "GetTrainerServiceItemLink", "IsTradeskillTrainer", "IsTrainerServiceLearnSpell", "IsSpellKnown" }) do
-        print("  " .. name .. ": " .. type(_G[name]))
+    print(string.format("  catalog (ForeverChanges build %s): %d spells for %s", CatalogBuild(), catalogCount, ClassKey()))
+    local spellbook = SpellbookRanks()
+    local names, ranked, matched = 0, 0, 0
+    for name, r in pairs(spellbook) do
+        names = names + 1
+        if r > 1 then ranked = ranked + 1 end
+        if catalog and catalog[name] then matched = matched + 1 end
     end
-    print("  last visit skipped: " .. tostring(lastSkip) .. ", trainer open now: "
-        .. tostring(ClassTrainerFrame and ClassTrainerFrame:IsShown() or false)
-        .. ", kind now: " .. ((ClassTrainerFrame and ClassTrainerFrame:IsShown())
-            and tostring(UlRemedy.TrainerKind and UlRemedy.TrainerKind()) or "(no trainer open)")
-        .. ", npc unit: " .. tostring(UnitName("npc")))
-    for i = 1, math.min(5, #available) do
-        local rec = available[i]
-        print("  available: " .. Label(rec) .. ", level " .. (rec.level or 0) .. ", " .. UlRemedy.MoneyText(rec.cost or 0))
+    print(string.format("  spellbook: %d names read, %d with a rank above 1, %d of them in the catalog", names, ranked, matched))
+    print(string.format("  trainer visits: %d priced lines remembered for the class, last %s; this character (%s) last %s",
+        count, tostring(list and list.lastVisit), CharKey(), tostring(char and char.lastVisit)))
+    -- The lines to look at when the tab is wrong: listed as available
+    -- although the spellbook does not hold the name at all. Either it
+    -- really is unlearned, or the two sources spell it differently.
+    local unseen = {}
+    for _, rec in ipairs(available) do
+        if rec.unseen then unseen[#unseen + 1] = Label(rec) .. " [" .. rec.level .. "]" end
     end
-    print("  last error: " .. tostring(lastError))
+    print("  available, name not in the spellbook (" .. #unseen .. "): " .. (#unseen > 0 and table.concat(unseen, ", ") or "none"))
+    local rest = {}
+    for _, rec in ipairs(available) do
+        if not rec.unseen then
+            rest[#rest + 1] = Label(rec) .. " [" .. rec.level .. "], spellbook rank " .. tostring(spellbook[rec.name])
+        end
+    end
+    print("  available, a higher rank of a known spell (" .. #rest .. "): " .. (#rest > 0 and table.concat(rest, "; ") or "none"))
+    print("  spellbook tab: " .. (tab and "built" or "not built") .. ", last visit skipped: " .. tostring(lastSkip)
+        .. ", last error: " .. tostring(lastError))
 end
 
 -- /ur tplevel [n]: what the level-up line would say at level n (the
--- current level when left out), and the remembered services at that
--- level with how each is judged, for when the line did not come.
+-- current level when left out) and the catalog's ranks at that level.
 function UlRemedy.TrainerPreviewLevelTest(arg)
     local level = tonumber(arg) or UnitLevel("player") or 1
-    local list = ClassList(false)
-    if not list then
-        Say("no trainer list for " .. ClassKey() .. " yet.")
-        return
-    end
-    local available, upcoming, _, char = Compute(level)
-    local byKey = {}
-    for _, rec in ipairs(available) do byKey[rec] = "available" end
-    for _, rec in ipairs(upcoming) do byKey[rec] = "upcoming" end
+    local available = Compute(level)
     local n = 0
-    Say(string.format("services remembered at level %d (preview enabled: %s):", level, tostring(Enabled())))
-    for _, rec in pairs(list.spells) do
-        if (rec.level or 0) == level then
+    Say(string.format("ranks at level %d (preview enabled: %s):", level, tostring(Enabled())))
+    for _, rec in ipairs(available) do
+        if rec.level == level then
             n = n + 1
-            print(string.format("  %s: seen learned %s, cost %s, judged %s",
-                Label(rec), tostring(Learned(rec, char)), UlRemedy.MoneyText(rec.cost or 0),
-                byKey[rec] or "known (this or a higher rank)"))
+            print("  " .. Label(rec) .. ", " .. (rec.cost and UlRemedy.MoneyText(rec.cost) or "no price yet"))
         end
     end
-    if n == 0 then print("  none. The trainer did not list anything with that level requirement.") end
+    if n == 0 then print("  none that you have not learned.") end
     print("  the level-up line for " .. level .. ":")
     if not AnnounceLevelUp(level) then print("  (nothing, it would stay silent)") end
 end
@@ -937,7 +827,7 @@ function UlRemedy.ResetTrainerPreview()
     db.classes[ClassKey()] = nil
     db.chars[CharKey()] = nil
     RefreshPanel()
-    Say("trainer list for " .. ClassKey() .. " and the learned marks of " .. CharKey() .. " forgotten. Visit your class trainer to learn them again.")
+    Say("trainer prices for " .. ClassKey() .. " and the trainer's learned marks for " .. CharKey() .. " forgotten. The tab itself reads your spellbook and is unaffected.")
 end
 
 ------------------------------------------------------------------------
@@ -962,7 +852,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
         UlRemedy.RefreshTrainerPreview()
         if db and db.rebuilt and Enabled() then
             db.rebuilt = nil
-            Say("the trainer list is kept in a new shape (what is learned now follows each character). Visit your class trainer once and it fills in again.")
+            Say("the trainer list is kept in a new shape. Prices fill in again at your class trainer.")
         end
     elseif event == "PLAYER_LEVEL_UP" then
         local level = tonumber(arg1)

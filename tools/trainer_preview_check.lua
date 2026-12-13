@@ -3,16 +3,13 @@
 --     lua tools/trainer_preview_check.lua .
 --
 -- Stubs the handful of WoW API calls TrainerPreview.lua touches, loads
--- TrainerData.lua and TrainerPreview.lua, migrates a version-5 DB with a
--- level-0 potion record and class-wide learned marks, reads a trainer
--- list shaped like Loganaar's on 08.11.2026 (Discolored Healing Potions
--- at level 0, learned Wrath lines without a level, Insect Swarm whose
--- rank 1 comes from a talent, a line the catalog does not know), and
--- asserts what the tab would show. Then a second druid of level 10 visits
--- a starter trainer: the learned marks of the two must not leak into each
--- other (they did until 1.25.1, per class). Not shipped (tools/ is
--- excluded from the zip).
---
+-- TrainerData.lua and TrainerPreview.lua and asserts what the tab would
+-- show under the 1.48.0 model: the catalog says which ranks exist, the
+-- spellbook says which are learned, a trainer visit only adds prices.
+-- The trainer list is shaped like Loganaar's on 08.11.2026 (potions at
+-- level 0, learned lines without a level, a line the catalog does not
+-- know). Not shipped (tools/ is excluded from the zip).
+
 local ROOT = arg[1]
 UlRemedy = { name = "UlRemedyForever", enabled = { trainerpreview = true } }
 function UlRemedy.MoneyText(c) return string.format("%dc", c or 0) end
@@ -35,10 +32,9 @@ UnitName = function(u) if u == "npc" then return npcName end return playerName e
 GetNormalizedRealmName = function() return "Realm" end
 GetMoney = function() return 115000 end
 date = os.date
+local book = {}
 C_SpellBook = { GetSpellBookItemName = function(i, bank)
     if bank ~= 0 then return nil end
-    -- spellbook: Wrath ranks 1-4 known, Mark of the Wild 1-4, Starfire none
-    local book = { {"Wrath","Rank 1"},{"Wrath","Rank 2"},{"Wrath","Rank 3"},{"Wrath","Rank 4"},{"Mark of the Wild","Rank 4"} }
     local e = book[i]; if e then return e[1], e[2] end
     return nil
 end }
@@ -75,113 +71,84 @@ ClassTrainerFrame = { IsShown = function() return true end }
 
 dofile(ROOT .. "/TrainerData.lua")
 dofile(ROOT .. "/TrainerPreview.lua")
--- old DB with level-0 junk from version 5 and class-wide learned marks
-UlRemedyForeverTrainerDB = { version = 5, classes = { DRUID = { learned = { Wrath = 3 }, spells = {
-    ["Discolored Healing Potion|0"] = { name = "Discolored Healing Potion", level = 0, cost = 5 },
-    ["Starfire|20"] = { name = "Starfire", level = 20, cost = 2400, usedSeen = true },
-} } } }
+UlRemedyForeverTrainerDB = nil
 scripts.OnEvent(nil, "ADDON_LOADED", "UlRemedyForever")
-local db = UlRemedyForeverTrainerDB
-assert(db.version == 7, "version")
-assert(db.classes.DRUID.spells["Discolored Healing Potion|0"] == nil, "migration dropped level 0")
-assert(db.classes.DRUID.spells["Starfire|20"].usedSeen == nil, "migration stripped the learned mark")
-assert(db.classes.DRUID.learned == nil and type(db.chars) == "table" and db.rebuilt, "migration moved learned marks out")
-print("migration ok")
-
--- find locals via upvalues of the debug command
 local function upvalue(fn, want)
     for i = 1, 60 do
         local n, v = debug.getupvalue(fn, i)
-        if not n then break end
+        if not n then return nil end
         if n == want then return v end
     end
 end
 local Compute = upvalue(UlRemedy.TrainerPreviewDebug, "Compute")
-local ScanTrainer = upvalue(UlRemedy.RefreshTrainerPreview, "ScanTrainer") or upvalue(scripts.OnEvent, "ScanTrainer")
-assert(Compute, "Compute")
--- scan via TRAINER_SHOW -> ScheduleScan uses C_Timer; call ScanTrainer directly
-local Scan = upvalue(scripts.OnEvent, "ScheduleScan")
-C_Timer.After = function(_, fn) fn() end
-scripts.OnEvent(nil, "TRAINER_UPDATE")
-local spells = db.classes.DRUID.spells
-local n = 0; for k in pairs(spells) do n = n + 1 end
-print("records after scan:", n)
-for k, rec in pairs(spells) do assert(rec.level > 0, "level 0 stored: " .. k) end
-assert(spells["Discolored Healing Potion|0"] == nil and spells["Major Discolored Healing Potion|0"] == nil, "potions kept")
-print("potions dropped ok")
-
-local Label = upvalue(Compute, "Label")
-local sofie = db.chars["Sofie-Realm"]
-assert(sofie and sofie.lastVisit and sofie.trainer == "Loganaar", "character visit recorded")
-assert(sofie.learned.Wrath == 3 and sofie.learnedBelow.Wrath == 22, "Wrath marks: 3 learned lines, lowest unlearned at 22")
-assert(sofie.learned.Starfire == 0 and sofie.learnedBelow.Starfire == 20, "Starfire: nothing learned, lowest unlearned 20")
-local available, upcoming, list = Compute(34)
-print("AVAILABLE")
-for _, r in ipairs(available) do print("  ", Label(r), "L" .. r.level, r.cost, r.offCatalog and "OFF" or "") end
-print("UPCOMING (first 12)")
-for i = 1, math.min(12, #upcoming) do local r = upcoming[i]; print("  ", Label(r), "L" .. r.level, r.catalog and "catalog" or ("trainer " .. tostring(r.cost))) end
-print("upcoming total:", #upcoming)
+local Label = upvalue(UlRemedy.TrainerPreviewDebug, "Label")
+assert(Compute and Label, "Compute and Label reachable")
 local function find(t, label) for _, r in ipairs(t) do if Label(r) == label then return r end end end
-assert(find(available, "Insect Swarm (Rank 2)"), "Insect Swarm trainer rank 2 via catalog")
-assert(find(available, "Starfire (Rank 3)"), "Starfire rank 3")
-assert(find(available, "Wrath (Rank 4)") and find(available, "Wrath (Rank 5)"), "Wrath ranks via catalog")
-assert(find(available, "Mystery Druid Thing").offCatalog, "off catalog marked")
-assert(not find(upcoming, "Insect Swarm (Rank 1)"), "talent rank 1 not listed")
-assert(find(upcoming, "Starfire (Rank 5)").catalog, "Starfire rank 5 from catalog")
-assert(find(upcoming, "Starfire (Rank 4)").cost == 9000, "Starfire rank 4 from trainer, not duplicated")
-local dup = 0; for _, r in ipairs(upcoming) do if Label(r) == "Starfire (Rank 4)" then dup = dup + 1 end end
-assert(dup == 1, "duplicate rank 4")
--- A second druid, level 10, at a starter trainer that lists low ranks
--- only: Wrath rank 2 (6) for sale, rank 3 (14) too high, Moonfire 10.
-playerName, playerLevel, npcName = "Nyx", 10, "Mardant Strongoak"
-services = {
-    { "Wrath", "available", 6, 100 },
-    { "Wrath", "unavailable", 14, 800 },
-    { "Moonfire", "available", 10, 400 },
-}
-scripts.OnEvent(nil, "TRAINER_UPDATE")
-local nyx = db.chars["Nyx-Realm"]
-assert(nyx and nyx.lastVisit and nyx.trainer == "Mardant Strongoak", "second character's visit recorded")
-assert(nyx.learnedBelow.Wrath == 6 and nyx.learned.Wrath == 0, "Nyx: no Wrath learned")
-assert(sofie.learnedBelow.Wrath == 22, "Sofie's marks untouched by Nyx's visit")
-local a3, u3 = Compute(10)
-print("NYX AVAILABLE")
-for _, r in ipairs(a3) do print("  ", Label(r), "L" .. r.level, r.cost) end
-assert(find(a3, "Wrath (Rank 2)") and find(a3, "Wrath (Rank 2)").cost == 100, "Nyx: Wrath rank 2 for sale, Sofie's learned Wrath does not hide it")
-assert(find(a3, "Moonfire (Rank 2)"), "Nyx: Moonfire 10 is rank 2 by the catalog")
-assert(not find(a3, "Wrath (Rank 3)") and find(u3, "Wrath (Rank 3)").cost == 800, "Nyx: Wrath 14 coming up, from the trainer")
-assert(find(u3, "Starfire (Rank 1)").cost == 2400, "Nyx: Starfire 20 from Sofie's trainer list, prices are shared")
-assert(find(u3, "Moonfire (Rank 3)").catalog, "Nyx: Moonfire 16 from the catalog")
--- Sofie again: the starter trainer's Wrath lines are below her lowest unlearned Wrath, so learned
-playerName, playerLevel = "Sofie", 34
-local a4 = Compute(34)
-assert(not find(a4, "Wrath (Rank 2)") and not find(a4, "Wrath (Rank 3)"), "Sofie: low Wrath ranks learned, not shown")
-assert(find(a4, "Starfire (Rank 3)") and find(a4, "Wrath (Rank 4)"), "Sofie: her own list unchanged")
-assert(find(a4, "Moonfire (Rank 2)"), "Sofie: Moonfire 10 is unknown to her, shown until her next visit")
--- Nyx learns Wrath rank 2 and Moonfire, visits again: no unlearned Moonfire on this trainer,
--- so Moonfire is learned up to the trainer's reach (14), not up to 60
-playerName, playerLevel = "Nyx", 10
-services = {
-    { "Wrath", "used", 0, 0 },
-    { "Wrath", "unavailable", 14, 800 },
-    { "Moonfire", "used", 0, 0 },
-}
-scripts.OnEvent(nil, "TRAINER_UPDATE")
-assert(nyx.learnedBelow.Wrath == 14 and nyx.learned.Wrath == 1, "Nyx: Wrath learned below 14")
-assert(nyx.learnedBelow.Moonfire == 15 and nyx.learned.Moonfire == 1, "Nyx: Moonfire learned up to the trainer's reach")
-local a5, u5 = Compute(10)
-assert(#a5 == 0, "Nyx: nothing waiting after learning both")
-assert(find(u5, "Moonfire (Rank 3)") and find(u5, "Wrath (Rank 3)"), "Nyx: next ranks still coming up")
--- Nyx before any visit of her own: everything up to her level is listed, with a note
-db.chars["Nyx-Realm"] = nil
-local a6, _, _, c6 = Compute(10)
-assert(c6 == nil and find(a6, "Wrath (Rank 2)") and find(a6, "Moonfire (Rank 2)"), "no visit: nothing counts as learned")
-print("per-character marks ok")
+local function names(t, name) local n = 0 for _, r in ipairs(t) do if r.name == name then n = n + 1 end end return n end
+local function changed() scripts.OnEvent(nil, "SPELLS_CHANGED") end
 
--- no list at all: upcoming from catalog only
-db.classes.DRUID = nil
-local a2, u2, l2 = Compute(34)
-assert(l2 == nil and #a2 == 0 and #u2 > 0, "catalog-only coming up")
-print("catalog-only upcoming:", #u2)
+-- 1. Sofie, level 34, never at a trainer with this character. The
+--    spellbook alone decides: Wrath to rank 4, Mark of the Wild to 4,
+--    Moonfire to 6, no Starfire, no Insect Swarm talent.
+book = { {"Wrath","Rank 1"},{"Wrath","Rank 2"},{"Wrath","Rank 3"},{"Wrath","Rank 4"},
+    {"Mark of the Wild","Rank 4"}, {"Moonfire","Rank 6"}, {"Healing Touch","Rank 6"} }
+changed()
+local a, u, list = Compute(34)
+assert(list == nil, "no trainer list yet")
+assert(not find(a, "Wrath (Rank 4)") and find(a, "Wrath (Rank 5)"), "Wrath: learned ranks hidden without any trainer visit")
+assert(find(a, "Wrath (Rank 5)").cost == nil, "no price before a visit")
+assert(find(a, "Starfire (Rank 1)") and find(a, "Starfire (Rank 3)"), "Starfire: all ranks up to level are waiting")
+assert(find(u, "Starfire (Rank 4)"), "Starfire rank 4 coming up")
+assert(names(a, "Insect Swarm") == 0 and names(u, "Insect Swarm") == 0, "talent spell without the talent is not listed at all")
+assert(names(a, "Moonfire") == 0 or not find(a, "Moonfire (Rank 6)"), "Moonfire rank 6 known")
+assert(not find(a, "Mark of the Wild (Rank 4)"), "Mark of the Wild rank 4 known")
+
+-- 2. She takes the talent: Insect Swarm rank 1 in the spellbook, higher ranks appear
+book[#book + 1] = {"Insect Swarm","Rank 1"}
+changed()
+a, u = Compute(34)
+assert(not find(a, "Insect Swarm (Rank 1)") and find(a, "Insect Swarm (Rank 2)"), "with the talent, rank 2 is waiting")
+
+-- 3. A trainer visit adds prices and nothing else
+local ScanTrainer = upvalue(UlRemedy.TrainerPreviewDebug, "ScanTrainer")
+if not ScanTrainer then
+    local sched = upvalue(scripts.OnEvent, "ScheduleScan")
+    ScanTrainer = sched and upvalue(sched, "ScanTrainer")
+end
+assert(ScanTrainer, "ScanTrainer reachable")
+ScanTrainer()
+local spells = UlRemedyForeverTrainerDB.classes.DRUID.spells
+for k, rec in pairs(spells) do assert(rec.level > 0, "level 0 stored: " .. k) end
+local a2, u2, list2 = Compute(34)
+assert(list2, "trainer list after the visit")
+assert(#a2 == #a and #u2 == #u, "a visit changes no line, only prices")
+assert(find(a2, "Wrath (Rank 5)").cost == 4600 and find(a2, "Starfire (Rank 3)").cost == 7000, "prices from the visit")
+assert(find(u2, "Starfire (Rank 4)").cost == 9000, "price of a coming rank")
+assert(names(a2, "Mystery Druid Thing") + names(u2, "Mystery Druid Thing") == 0, "a trainer line the catalog does not know is not shown")
+assert(names(a2, "Discolored Healing Potion") == 0, "potions not shown")
+
+-- 4. She learns Wrath rank 5 away from our eyes: the spellbook changes, the line goes at once
+book[#book + 1] = {"Wrath","Rank 5"}
+changed()
+local a3, u3 = Compute(34)
+assert(not find(a3, "Wrath (Rank 5)") and find(u3, "Wrath (Rank 6)"), "learned rank disappears without a trainer visit")
+
+-- 5. Another druid, level 10, fresh: Sofie's spellbook and visit do not leak
+playerName, playerLevel = "Nyx", 10
+book = { {"Wrath","Rank 1"}, {"Healing Touch","Rank 1"}, {"Mark of the Wild","Rank 1"} }
+changed()
+local a5, u5 = Compute(10)
+assert(find(a5, "Wrath (Rank 2)") and find(a5, "Moonfire (Rank 1)"), "Nyx: low ranks waiting")
+assert(not find(a5, "Wrath (Rank 1)"), "Nyx: starting rank known from the spellbook")
+assert(find(u5, "Wrath (Rank 5)").cost == 4600, "Nyx: prices are shared per class")
+for _, r in ipairs(a5) do assert(r.level <= 10, "Nyx: nothing above her level is available: " .. Label(r)) end
+
+-- 6. The trainer's learned lines as a second opinion: a name the spellbook
+--    does not hold, listed as learned by the trainer on this character
+UlRemedyForeverTrainerDB.chars["Nyx-Realm"] = { class = "DRUID", learned = { Moonfire = 1 }, learnedBelow = {} }
+local a6 = Compute(10)
+assert(not find(a6, "Moonfire (Rank 1)") and find(a6, "Moonfire (Rank 2)"), "trainer-listed learned rank counts when the spellbook lacks the name")
+
 UlRemedy.TrainerPreviewDebug()
-print("ALL OK")
+UlRemedy.TrainerPreviewLevelTest(10)
+print("trainer preview check: all assertions passed")

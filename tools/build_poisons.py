@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""Build PoisonData.lua: which items are weapon poisons on Forever.
+"""Build PoisonData.lua: which items put a temporary coating on a weapon on Forever.
 
-The Poison Bar needs to know which items in the bags are poisons, without
-going by the item's name (that would break on other client languages).
-The Forever client's own tables say it exactly:
+The strip under the weapon slots (PoisonBar.lua) needs to know which items
+in the bags are poisons, sharpening stones, weightstones, oils and the
+like, without going by the item's name (that would break on other client
+languages). The Forever client's own tables say it exactly:
 
-  Poisons skill line (40) -> its recipes (SkillLineAbility)
-    -> the item each recipe creates (SpellEffect, effect 24)
-    -> that item's use spell (ItemXItemEffect, ItemEffect)
+  item -> its use spell (ItemXItemEffect, ItemEffect)
     -> kept when the use spell puts a temporary enchant on an item
        (SpellEffect, effect 54 or 360)
+    -> and that item must be a weapon (SpellEquippedItems,
+       EquippedItemClass 2), other than a fishing pole only
 
 Effect 54 is the classic temporary item enchant. Effect 360 is what the
-Forever client uses for the classic poisons (Instant, Deadly, Crippling,
-Mind-numbing, Wound): its EffectMiscValue_0 is the same item enchantment
-ID the classic poisons have always had (7 for Deadly Poison, 22 for
-Crippling Poison, 323 for Instant Poison; seen in build 1.60.1.71346).
+Forever client uses for the classic poisons, the warlock's Firestone and
+Spellstone and the mage's Scrolls of Imbue (seen in build 1.60.1.71346).
+ForeverChanges' warlock spellbook says the same of the stones: "can be
+used to enchant your weapon".
 
-The last step leaves out what the skill makes that is not a coating, such
-as Blinding Powder.
+The weapon requirement leaves out fishing lures (the Fishing module has
+its own), armour kits and everything else that is not for a weapon.
+
+Each item is written with the classes that may use it (ItemSparse,
+AllowableClass, a bit per class ID; 0 here means any class), so a
+character is only shown what it can use.
 
 Input: CSV exports from wago.tools for the Forever build (product wowf),
 https://wago.tools/db2/<Table>/csv?build=<build>, in one directory:
-SkillLineAbility.csv, SpellEffect.csv, ItemEffect.csv, ItemXItemEffect.csv
-and ItemSparse.csv (names, for the comments only). Forever sources only.
+SpellEffect.csv, SpellEquippedItems.csv, ItemEffect.csv,
+ItemXItemEffect.csv and ItemSparse.csv. Forever sources only.
 
 Usage:
     python3 -I tools/build_poisons.py --wago DIR --build 1.60.1.71346 -o PoisonData.lua
@@ -33,12 +38,11 @@ import argparse
 import csv
 import datetime
 import sys
-from collections import defaultdict
 from pathlib import Path
 
-POISONS_SKILL = 40
-EFFECT_CREATE_ITEM = 24
 ENCHANT_EFFECTS = {54, 360}
+WEAPON_CLASS = 2
+FISHING_POLE_ONLY = 1 << 20
 
 
 def rows(directory, table):
@@ -53,53 +57,48 @@ def main():
     parser.add_argument("-o", "--out", default="PoisonData.lua")
     args = parser.parse_args()
 
-    recipes = {int(r["Spell"]) for r in rows(args.wago, "SkillLineAbility") if int(r["SkillLine"]) == POISONS_SKILL}
-
-    creates = defaultdict(set)   # spell -> items it creates
-    enchants = set()             # spells that put a temporary enchant on an item
-    for r in rows(args.wago, "SpellEffect"):
-        spell, effect = int(r["SpellID"]), int(r["Effect"])
-        if effect == EFFECT_CREATE_ITEM and int(r["EffectItemType"]) > 0:
-            creates[spell].add(int(r["EffectItemType"]))
-        elif effect in ENCHANT_EFFECTS:
-            enchants.add(spell)
+    enchants = {int(r["SpellID"]) for r in rows(args.wago, "SpellEffect") if int(r["Effect"]) in ENCHANT_EFFECTS}
+    on_weapon = {
+        int(r["SpellID"])
+        for r in rows(args.wago, "SpellEquippedItems")
+        if int(r["EquippedItemClass"]) == WEAPON_CLASS and int(r["EquippedItemSubclass"]) != FISHING_POLE_ONLY
+    }
+    coats = enchants & on_weapon
 
     effect_spell = {int(r["ID"]): int(r["SpellID"]) for r in rows(args.wago, "ItemEffect")}
-    use_spells = defaultdict(set)   # item -> its use spells
+    found = set()
     for r in rows(args.wago, "ItemXItemEffect"):
-        spell = effect_spell.get(int(r["ItemEffectID"]))
-        if spell:
-            use_spells[int(r["ItemID"])].add(spell)
+        if effect_spell.get(int(r["ItemEffectID"])) in coats:
+            found.add(int(r["ItemID"]))
 
-    made = set()
-    for spell in recipes:
-        made |= creates.get(spell, set())
-    poisons = sorted(item for item in made if use_spells[item] & enchants)
-    left_out = sorted(made - set(poisons))
-
-    names = {}
-    wanted = set(made)
+    # Only items the client has a name for: the rest are not in the game.
+    items = {}
     for r in rows(args.wago, "ItemSparse"):
-        if int(r["ID"]) in wanted:
-            names[int(r["ID"])] = r["Display_lang"]
+        item = int(r["ID"])
+        if item in found and r["Display_lang"]:
+            mask = int(r["AllowableClass"])
+            items[item] = (0 if mask < 0 else mask, r["Display_lang"])
 
-    if not poisons:
-        sys.exit("no poisons found: check the tables and the build")
+    if not items:
+        sys.exit("no items found: check the tables and the build")
 
     today = datetime.date.today().isoformat()
     out = [
         "-- Generated by tools/build_poisons.py, do not edit by hand.",
         f"-- Source: wago.tools DB2 exports, Forever client build {args.build}, fetched {today}",
-        "-- Items the Poisons skill makes whose use puts a temporary enchant on a weapon.",
+        "-- Items whose use puts a temporary enchant on a weapon: poisons, sharpening",
+        "-- stones, weightstones, oils, the warlock's stones, the mage's scrolls.",
+        "-- The value is the classes that may use the item, a bit per class ID",
+        "-- (8 rogue, 128 mage); 0 means any class.",
+        "",
+        "UlRemedy.WeaponBuffItems = {",
     ]
-    for item in left_out:
-        out.append(f"-- Left out, made by the skill but not a coating: {item} {names.get(item, '?')}")
-    out += ["", "UlRemedy.PoisonItems = {"]
-    for item in poisons:
-        out.append(f"    [{item}] = true, -- {names.get(item, '?')}")
+    for item in sorted(items):
+        mask, name = items[item]
+        out.append(f"    [{item}] = {mask}, -- {name}")
     out += ["}", ""]
     Path(args.out).write_text("\n".join(out), encoding="utf-8")
-    print(f"{len(poisons)} poisons, {len(left_out)} left out, written to {args.out}")
+    print(f"{len(items)} items, written to {args.out}")
 
 
 if __name__ == "__main__":

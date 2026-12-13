@@ -74,7 +74,7 @@ When several characters use the same item, the stacks are shared out between the
 
 **Poison Reminder** shows rogues an icon when a weapon has no poison on it, or when the poison is about to run out.
 
-**Poison Bar** gives rogues a small strip under the weapon slots in the character window with the poisons in their bags. Left-click applies one to the main hand, right-click to the off hand. Hidden in combat.
+**Weapon Buffs** puts a small strip under the weapon slots in the character window with what you carry that coats a weapon: poisons, sharpening stones, weightstones, oils, the warlock's Firestones and Spellstones, and the mage's Scrolls of Imbue. Left-click applies one to the main hand, right-click to the off hand. You only see what your class can use. Hidden in combat.
 
 **Auto Pet** brings out one of your favorite companion pets when the game has put it away: after login, death, flights and zone changes.
 
@@ -145,7 +145,7 @@ Everything else the addon remembers stays in its saved settings on your own mach
 - **Other characters' numbers are snapshots.** What a character carries is as of its last login, and its bank as of its last bank visit.
 - **Log in once on each character.** Its full name and ruleset are read at login. Until then the wishlist will not fill in mail to it.
 - **Some things have to be seen once.** Flight paths, trainer prices and auction prices fill in as you visit flight masters, trainers and the auction house.
-- **Secure buttons rest in combat.** The game does not let addons change clickable action buttons during combat, so the Poison Bar hides and the auto macros update when the fight is over.
+- **Secure buttons rest in combat.** The game does not let addons change clickable action buttons during combat, so the Weapon Buffs strip hides and the auto macros update when the fight is over.
 - **English client.** A few features read English item text and may be incomplete on other languages.
 - **If something misbehaves,** turn that feature off in `/ur` and carry on. `/ur errors` saves what went wrong, which helps a great deal in a bug report.
 

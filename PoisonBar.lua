@@ -1,15 +1,20 @@
--- Poison Bar: a small strip under the weapon slots in the character
--- window with the poisons in your bags. Left-click puts one on the main
--- hand, right-click on the off hand. For rogues.
+-- Weapon Buffs (the feature key is still "poisonbar"): a small strip
+-- under the weapon slots in the character window with what you carry
+-- that coats a weapon: poisons, sharpening stones, weightstones, oils,
+-- the warlock's Firestone and Spellstone, the mage's Scrolls of Imbue.
+-- Left-click puts one on the main hand, right-click on the off hand.
+-- For every class; you are shown only what your class may use. Whether
+-- it fits the weapon you hold (a sharpening stone on a mace) is the
+-- client's call: it refuses with its usual message.
 --
 -- Each button does what this macro does:
 --     /use item:<poison>
 --     /use 16          (17 for the off hand)
 -- You click; nothing is ever applied for you.
 --
--- Which items are poisons comes from PoisonData.lua, generated from the
--- Forever client's own tables (tools/build_poisons.py), not from the
--- item's name.
+-- Which items these are, and which classes may use each, comes from
+-- PoisonData.lua, generated from the Forever client's own tables
+-- (tools/build_poisons.py), not from the item's name.
 --
 -- The buttons are secure action buttons, and the client does not let an
 -- addon show, hide, move or change those in combat. So:
@@ -28,7 +33,7 @@ local SIZE, GAP, PAD = 30, 3, 5
 
 local bar, watcher
 local buttons = {}
-local isRogue
+local classBit
 local lastLeft, lastTop, lastScale
 local last = {}   -- for /ur poisonbar
 
@@ -40,26 +45,36 @@ local function Combat()
     return InCombatLockdown and InCombatLockdown()
 end
 
-local function IsRogue()
-    if isRogue == nil and UnitClass then
-        local _, token = UnitClass("player")
-        if token then isRogue = (token == "ROGUE") end
+-- The bit for your class in an item's class mask: 2^(classID - 1).
+local function ClassBit()
+    if not classBit and UnitClass then
+        local _, _, classID = UnitClass("player")
+        if type(classID) == "number" and classID >= 1 then classBit = 2 ^ (classID - 1) end
     end
-    return isRogue
+    return classBit
+end
+
+-- mask 0: any class. Unknown class: show it, the client has the last word.
+local function ForMe(mask)
+    if mask == 0 then return true end
+    local mine = ClassBit()
+    if not mine then return true end
+    return math.floor(mask / mine) % 2 == 1
 end
 
 local function LastBag()
     return type(NUM_TOTAL_EQUIPPED_BAG_SLOTS) == "number" and NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4
 end
 
--- The poisons in the bags: { { itemID, count, name, icon } }, by name.
+-- What you carry that coats a weapon: { { itemID, count, name, icon, own } }.
+-- What only your class can use comes first (a rogue's poisons), then by name.
 local function Poisons()
     local counts, order = {}, {}
-    local known = UlRemedy.PoisonItems or {}
+    local known = UlRemedy.WeaponBuffItems or {}
     for bag = 0, LastBag() do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            if info and type(info.itemID) == "number" and known[info.itemID] then
+            if info and type(info.itemID) == "number" and known[info.itemID] and ForMe(known[info.itemID]) then
                 if not counts[info.itemID] then
                     counts[info.itemID] = 0
                     order[#order + 1] = info.itemID
@@ -72,9 +87,10 @@ local function Poisons()
     for _, itemID in ipairs(order) do
         local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
         local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(itemID)
-        out[#out + 1] = { itemID = itemID, count = counts[itemID], name = type(name) == "string" and name or ("item " .. itemID), icon = icon }
+        out[#out + 1] = { itemID = itemID, count = counts[itemID], name = type(name) == "string" and name or ("item " .. itemID), icon = icon, own = known[itemID] ~= 0 }
     end
     table.sort(out, function(a, b)
+        if a.own ~= b.own then return a.own end
         if a.name ~= b.name then return a.name < b.name end
         return a.itemID < b.itemID
     end)
@@ -179,9 +195,9 @@ end
 
 local function Refresh()
     if Combat() then last.why = "in combat" return end
-    if not (Enabled() and IsRogue()) then
+    if not Enabled() then
         if bar then bar:Hide() end
-        last.why = not Enabled() and "switched off" or "not a rogue"
+        last.why = "switched off"
         return
     end
     if not (PaperDollFrame and PaperDollFrame:IsVisible()) then
@@ -192,7 +208,7 @@ local function Refresh()
     if not bar then Build() end
     if Fill() == 0 then
         bar:Hide()
-        last.why = "no poisons in the bags"
+        last.why = "nothing for a weapon in the bags"
         return
     end
     if Place() then
@@ -208,7 +224,7 @@ local function Safe()
     local ok, err = pcall(Refresh)
     if not ok and err ~= last.error then
         last.error = err
-        print(UlRemedy.name .. ": poison bar: " .. tostring(err))
+        print(UlRemedy.name .. ": weapon buffs: " .. tostring(err))
     end
 end
 
@@ -216,11 +232,11 @@ function UlRemedy.RefreshPoisonBar() Safe() end
 
 function UlRemedy.PoisonBarDebug()
     local n = 0
-    for _ in pairs(UlRemedy.PoisonItems or {}) do n = n + 1 end
-    print(UlRemedy.name .. ": poison bar: " .. tostring(last.why or "not run yet")
-        .. ", poisons in bags: " .. tostring(last.poisons or "?")
-        .. ", poison items known: " .. n
-        .. ", rogue: " .. tostring(IsRogue())
+    for _ in pairs(UlRemedy.WeaponBuffItems or {}) do n = n + 1 end
+    print(UlRemedy.name .. ": weapon buffs: " .. tostring(last.why or "not run yet")
+        .. ", kinds in bags: " .. tostring(last.poisons or "?")
+        .. ", items known: " .. n
+        .. ", class bit: " .. tostring(ClassBit())
         .. (last.error and (", last error: " .. tostring(last.error)) or ""))
 end
 

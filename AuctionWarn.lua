@@ -20,7 +20,7 @@
 -- While it is at it, it tells AuctionSales.lua the name of the item in the
 -- panel: the letter you get for a sale carries only the name.
 
-local CUT = 0.05
+local CUT = 0.05              -- your faction's house; the goblin house takes 15% (UlRemedy.AuctionCut)
 local PANELS = { "CommoditiesSellFrame", "ItemSellFrame" }
 
 local box, watcher
@@ -67,7 +67,8 @@ local function Verdict(itemID, price, qty)
     local vendor = Plain(UlRemedy.ItemVendorPrice and UlRemedy.ItemVendorPrice(itemID))
     if not vendor or vendor <= 0 then return nil end
     local total = price * qty
-    local net = total - math.floor(total * CUT)
+    local cut = (UlRemedy.AuctionCut and UlRemedy.AuctionCut()) or CUT
+    local net = total - math.floor(total * cut)
     local vendorTotal = vendor * qty
     if net <= vendorTotal then return vendorTotal, net end
 end

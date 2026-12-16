@@ -45,6 +45,7 @@ When several characters use the same item, the stacks are shared out between the
 **Auction Prices** shows the lowest price an item is listed for at the auction house, right in its tooltip, with how old that price is. The addon remembers what the auction house shows while you are there; there is no outside price database. Two things come with it:
 
 - **A vendor warning.** When you put something up for sale at a price that, after the auction house's 5% cut, pays no more than a vendor would, a small box under the Post button says so. It never stops you from posting.
+- **The goblin auction house is kept apart.** It has its own auctions and takes a bigger cut. Prices read there are stored separately and never show up in your tooltips or sums, which are all about your own faction's auction house. The vendor warning counts with the goblin cut while you stand there.
 - **Sold or expired.** The addon reads the auction house's letters when you open your mailbox and keeps count of how many of each item you sold and how many came back unsold. The tooltip then says, for example, "Sold 260 of 300 posted (87%)".
 
 **Price Sharing** swaps those prices, and the sold and expired counts, with other UlRemedyForever users on your realm, so one person's visit to the auction house fills in everyone's tooltips. This is on by default and sends data to other players. The section *What Price Sharing sends* further down says exactly what.

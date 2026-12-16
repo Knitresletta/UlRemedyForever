@@ -10,6 +10,17 @@
 --     auction house window (the client allows that about every 15 minutes).
 -- Stored per realm and faction, since prices differ between them:
 -- itemID -> lowest buyout per unit seen in the latest results, and when.
+--
+-- The goblin auction house is a house of its own, with other auctions.
+-- What is read there is kept in a table of its own and never shown in
+-- tooltips, used in sums or shared: those are all about your faction's
+-- house. Measured 16.12.2026: a Gadgetzan scan a minute after a Stormwind
+-- scan had 5197 of 5319 prices different. No API names the house; the
+-- auctioneer does: UnitFactionGroup("npc") is nil at the Gadgetzan one
+-- and "Alliance" in Stormwind. Every auctioneer without a faction is
+-- taken to be the same goblin house (only Gadgetzan has been seen). Its
+-- cut is 15% in the client's AuctionHouse table ("Blackwater Auction
+-- House", build 1.60.1.71427); not yet seen in a sale letter.
 -- The tooltip shows that price with its age, so an old price is visibly
 -- old. No average, no history: the last thing the auction house showed.
 --
@@ -29,10 +40,12 @@
 local SCAN_COOLDOWN = 15 * 60   -- what the client enforces for a full list
 
 local DB
-local market                    -- DB.realms[realmKey]: itemID -> { p, at, q }
+local home                      -- DB.realms[realmKey]: your faction's house, itemID -> { p, at, q }
+local neutral                   -- DB.realms[realmKey .. "/neutral"]: the goblin house, same shape
+local market                    -- the house last opened, home or neutral: what scans read into
 local lastError
 local stats = { browse = 0, commodity = 0, item = 0, replicate = 0, classic = 0, stored = 0 }
-local lastScanAt                -- GetTime() of the last full scan request
+local scanAt = {}               -- house table -> GetTime() of the last full scan request there
 local scanPending = false       -- a full scan was asked for and not yet read
 local scanButton
 
@@ -69,13 +82,44 @@ local function InitDB()
     if not UlRemedyForeverAuctionDB then UlRemedyForeverAuctionDB = {} end
     DB = UlRemedyForeverAuctionDB
     DB.realms = DB.realms or {}
+    DB.houseProbe = nil         -- the which-house probe of 1.51.1
 end
 
 local function InitRealm()
     if not DB then return end
     local key = RealmKey()
     DB.realms[key] = DB.realms[key] or { items = {}, scanned = nil }
-    market = DB.realms[key]
+    home = DB.realms[key]
+    if not market or market ~= neutral then market = home end
+end
+
+-- Called when the auction house window opens: point the scans at the
+-- house this auctioneer belongs to. It stays there after the window
+-- closes, so a list still being stored lands in the right table; nothing
+-- else reads through it. Without an auctioneer to ask (or a faction that
+-- comes as a secret value) it is taken to be your faction's house.
+local function EnterHouse()
+    if not home then InitRealm() end
+    if not home then return end
+    local goblin = false
+    if UnitExists and UnitExists("npc") then
+        local faction = UnitFactionGroup("npc")
+        if not (issecretvalue and issecretvalue(faction)) and faction == nil then goblin = true end
+    end
+    if goblin then
+        local key = RealmKey() .. "/neutral"
+        DB.realms[key] = DB.realms[key] or { items = {}, scanned = nil }
+        neutral = DB.realms[key]
+        market = neutral
+    else
+        market = home
+    end
+end
+
+-- The cut the house last opened takes of a sale.
+function UlRemedy.AuctionCut()
+    if market and market == neutral then return 0.15 end
+    return 0.05
 end
 
 ------------------------------------------------------------------------
@@ -209,7 +253,7 @@ local function FinishScan(job)
     if market then market.scanned = { at = time(), auctions = job.n, items = stored } end
     print(UlRemedy.name .. ": auction scan read " .. job.n .. " auctions, " .. stored .. " item prices stored.")
     if scanButton then scanButton:SetText("Scanned " .. stored) end
-    if UlRemedy.OnAuctionScanDone then
+    if UlRemedy.OnAuctionScanDone and market == home then
         local ok, err = pcall(UlRemedy.OnAuctionScanDone, job.batch)
         if not ok then Report(err) end
     end
@@ -384,7 +428,7 @@ local function WalkStop(why, done)
         if not w.auto then
             print(UlRemedy.name .. ": auction scan stored " .. stored .. " item prices in " .. took .. " seconds.")
         end
-        if UlRemedy.OnAuctionScanDone then
+        if UlRemedy.OnAuctionScanDone and market == home then
             local ok, err = pcall(UlRemedy.OnAuctionScanDone, w.batch)
             if not ok then Report(err) end
         end
@@ -511,7 +555,8 @@ end
 -- minutes from the last request, answered or not, and that is remembered
 -- across /reload: asking again sooner gets nothing from the server.
 local function CanScan(pressed)
-    if lastScanAt and GetTime() - lastScanAt < SCAN_COOLDOWN then return false end
+    local last = market and scanAt[market]
+    if last and GetTime() - last < SCAN_COOLDOWN then return false end
     if market and market.scanned and time() - market.scanned.at < SCAN_COOLDOWN then return false end
     if not pressed and market and market.asked and time() - market.asked < SCAN_COOLDOWN then return false end
     if C_AuctionHouse and C_AuctionHouse.ReplicateItems then return true end
@@ -527,19 +572,21 @@ local function RequestScan(auto)
     -- without the browse functions.
     if WalkCapable() then return StartWalk(auto) end
     if not CanScan(not auto) then return end
-    lastScanAt = GetTime()
-    scanPending = true
     if not market then InitRealm() end
-    if market then market.asked = time() end
+    if not market then return end
+    local house = market
+    scanAt[house] = GetTime()
+    scanPending = true
+    market.asked = time()
     ScanLog(auto)
     scanBudget = auto and AUTO_BUDGET or SCAN_BUDGET
-    local asked = lastScanAt
+    local asked = scanAt[house]
     scanAskedAt = asked
     if scanButton then
         scanButton:SetText("Scanning...")
         scanButton:Disable()
         C_Timer.After(SCAN_COOLDOWN, function()
-            if scanButton and lastScanAt == asked then
+            if scanButton and scanAt[house] == asked then
                 scanButton:SetText("Scan prices")
                 scanButton:Enable()
             end
@@ -551,7 +598,7 @@ local function RequestScan(auto)
     -- come late is still read: scanPending stays set.
     C_Timer.After(WAIT_FOR_LIST, function()
         if scanPending and scanAskedAt == asked and not scanJob then
-            lastScanAt = nil
+            scanAt[house] = nil
             ScanMark("timeout", WAIT_FOR_LIST)
             if scanButton then
                 scanButton:SetText("No list, try again")
@@ -663,9 +710,9 @@ local function StackCount(tooltip)
 end
 
 local function AddLines(tooltip, itemID)
-    if not Enabled() or not itemID or not market then return end
+    if not Enabled() or not itemID or not home then return end
     if tooltip.ulRemedyAuctionID == itemID then return end
-    local rec = market.items[itemID]
+    local rec = home.items[itemID]
     local sales = UlRemedy.AuctionSalesLine and UlRemedy.AuctionSalesLine(itemID)
     if not (rec and rec.p) and not sales then return end
     tooltip.ulRemedyAuctionID = itemID
@@ -747,8 +794,16 @@ end
 function UlRemedy.AuctionDebug()
     if not market then InitRealm() end
     local items = 0
-    if market then for _ in pairs(market.items) do items = items + 1 end end
+    if home then for _ in pairs(home.items) do items = items + 1 end end
     print(UlRemedy.name .. ": auction prices for " .. RealmKey() .. ": " .. items .. " items known.")
+    local goblin = DB and DB.realms[RealmKey() .. "/neutral"]
+    if goblin then
+        local n = 0
+        for _ in pairs(goblin.items) do n = n + 1 end
+        print("  the goblin auction house: " .. n .. " items known, kept apart and not shown in tooltips.")
+    end
+    print("  house last opened: " .. ((market and market == neutral) and "goblin (15% cut)" or "your faction's (5% cut)")
+        .. "; the scan lines below are for that house.")
     if market and market.scanned then
         print("  last finished scan " .. AgeText(market.scanned.at) .. ": "
             .. (market.scanned.auctions and (market.scanned.auctions .. " auctions, ") or "")
@@ -805,28 +860,29 @@ end
 -- The price table for this realm and faction: itemID -> { p, at, q, s }.
 -- s is set on prices that came from another player.
 function UlRemedy.AuctionMarket()
-    if not market then InitRealm() end
-    return market
+    if not home then InitRealm() end
+    return home
 end
 
 -- Store a price heard from another player. Newer wins; a price we saw
 -- ourselves within the last ten minutes is kept over a shared one.
 function UlRemedy.AuctionMergeShared(itemID, price, at)
-    if not market then InitRealm() end
-    if not market then return false end
-    local cur = market.items[itemID]
+    if not home then InitRealm() end
+    if not home then return false end
+    local cur = home.items[itemID]
     if cur then
         if cur.at and cur.at >= at then return false end
         if not cur.s and cur.at and at - cur.at < 600 then return false end
     end
-    market.items[itemID] = { p = price, at = at, q = 1, s = true }
+    home.items[itemID] = { p = price, at = at, q = 1, s = true }
     return true
 end
 
 function UlRemedy.ResetAuctionPrices()
     if not DB then return end
     DB.realms[RealmKey()] = nil
-    market = nil
+    DB.realms[RealmKey() .. "/neutral"] = nil
+    home, neutral, market = nil, nil, nil
     InitRealm()
     print(UlRemedy.name .. ": forgot every auction price for " .. RealmKey() .. ".")
 end
@@ -872,6 +928,7 @@ frame:SetScript("OnEvent", function(self, event, arg1)
     if not Enabled() then return end
     local ok, err = pcall(function()
         if event == "AUCTION_HOUSE_SHOW" then
+            EnterHouse()
             EnsureScanButton()
             -- The quiet scan: a moment after opening, so the window is up
             -- first; skipped when the last scan is under 15 minutes old.

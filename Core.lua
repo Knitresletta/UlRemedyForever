@@ -20,6 +20,7 @@ local DEFAULTS = {
     reagents    = true,
     auction     = true,
     auctionshare = true,
+    craftprofit = true,
     flightpaths = true,
     transports  = true,
     zonelevels  = true,
@@ -223,6 +224,7 @@ local FEATURES = {
     { key = "reagents",    group = "Items",     label = "Reagent Tooltip",   desc = "Shows which professions use an item, learned from your profession windows." },
     { key = "auction",     group = "Items",     label = "Auction Prices",    desc = "Remembers prices seen at the auction house and shows them in tooltips, with how often your auctions of the item sold or expired. Warns at the sell panel when a vendor pays more." },
     { key = "auctionshare", group = "Items",    label = "Price Sharing",     desc = "Swaps auction prices, and how often auctions sold or expired, with other UlRemedyForever users on your realm over a hidden chat channel." },
+    { key = "craftprofit", group = "Items",     label = "Craft Profit",      desc = "In the profession window, each recipe shows what crafting it earns or loses: the auction price of what it makes, less the 5% cut, minus the materials at auction price, or at vendor price for what vendors sell. Needs Auction Prices." },
     { key = "source",      group = "Items",     label = "Sources",           desc = "Remembers where your loot came from (mobs, herbs, ore, chests, fish) and shows it in item tooltips and on the map. /us opens the browser. Off by default." },
     { key = "fishing",     group = "Fishing",   label = "Fishing Key",       desc = "One key equips the best fishing pole in your bags, casts the line and, while your bobber is the soft target, hooks the catch. Set the key under Keybindings > AddOns." },
     { key = "fishsound",   group = "Fishing",   label = "Fishing Sound",     desc = "While the line is out, music and ambience are muted and effects turned up so the splash stands out. Off by default." },
@@ -261,6 +263,7 @@ local function PrintHelp()
     print("  /ur rs: print what the reagent tooltip has learned from profession windows")
     print("  /ur rsreset: forget what the reagent tooltip learned in play")
     print("  /ur ah: print auction price diagnostics (items known, last scan, what the client offers)")
+    print("  /ur cp: print craft profit diagnostics (vendor materials known, what the recipe list looks like)")
     print("  /ur ahsales: print what is known about your sold and expired auctions (letters read, names not recognised)")
     print("  /ur ahlog: save the log of the auction house Post button for troubleshooting")
     print("  /ur ahreset: forget every auction price for this realm and faction")
@@ -312,6 +315,7 @@ local function NotifyModules()
     if UlRemedy.RefreshRollAnchor then UlRemedy.RefreshRollAnchor() end
     if UlRemedy.RefreshAuctionPrices then UlRemedy.RefreshAuctionPrices() end
     if UlRemedy.RefreshAuctionShare then UlRemedy.RefreshAuctionShare() end
+    if UlRemedy.RefreshCraftProfit then UlRemedy.RefreshCraftProfit() end
     if UlRemedy.RefreshAutoMacro then UlRemedy.RefreshAutoMacro() end
     if UlRemedy.RefreshFishing then UlRemedy.RefreshFishing() end
     if UlRemedy.RefreshAutoPet then UlRemedy.RefreshAutoPet() end
@@ -497,6 +501,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "rsreset" then
         if UlRemedy.ResetReagentData then UlRemedy.ResetReagentData() end
+        return
+    end
+    if cmd == "cp" then
+        if UlRemedy.CraftProfitDebug then UlRemedy.CraftProfitDebug() end
         return
     end
     if cmd == "ah" then

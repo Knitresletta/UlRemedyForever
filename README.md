@@ -64,6 +64,8 @@ When several characters use the same item, the stacks are shared out between the
 
 **Flight Paths** puts every flight master for your faction on the world map, with the ones you have not discovered yet in red.
 
+**Flight Timer** shows a bar while you fly, with how long is left and a mark for every flight master you pass on the way. Those marks are where Request Stop sets you down, and when you press it the bar shows where you will land. The addon measures the time on your own flights: the first flights are estimated from the length of the route, and a route you have flown before shows the time it really took. Drag the bar to move it, or type `/ur ft show` to place it without flying.
+
 **Transports** shows boats, zeppelins, the Deeprun Tram and portals on the world map, each saying where it goes. Forever's new routes are included.
 
 **Dungeon Entrances** marks every dungeon and raid entrance on the world map, with Forever's level range colored for your level.
@@ -141,6 +143,7 @@ Everything else the addon remembers stays in its saved settings on your own mach
 | `/ur gold` | Gold window |
 | `/ur played` | Playtime window |
 | `/ur farmwin` | Farm session window |
+| `/ur ft show` | Example flight bar, to drag it into place |
 | `/us` | Sources browser |
 | `/ur remind` | Reminders window |
 | `/ur note <name> <text>` | Put a note on a player |

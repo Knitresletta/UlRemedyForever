@@ -22,6 +22,7 @@ local DEFAULTS = {
     auctionshare = true,
     craftprofit = true,
     flightpaths = true,
+    flighttimer = true,
     transports  = true,
     zonelevels  = true,
     dungeons    = true,
@@ -229,6 +230,7 @@ local FEATURES = {
     { key = "fishing",     group = "Fishing",   label = "Fishing Key",       desc = "One key equips the best fishing pole in your bags, casts the line and, while your bobber is the soft target, hooks the catch. Set the key under Keybindings > AddOns." },
     { key = "fishsound",   group = "Fishing",   label = "Fishing Sound",     desc = "While the line is out, music and ambience are muted and effects turned up so the splash stands out. Off by default." },
     { key = "flightpaths", group = "Map",       label = "Flight Paths",      desc = "Every flight master on the world map, undiscovered ones in red." },
+    { key = "flighttimer", group = "Map",       label = "Flight Timer",      desc = "A bar with how long your flight has left, and a mark for each flight master on the way, where Request Stop lands you. Times are measured on your own flights. /ur ft show to place it." },
     { key = "transports",  group = "Map",       label = "Transports",        desc = "Boats, zeppelins, the tram and portals on the world map." },
     { key = "zonelevels",  group = "Map",       label = "Zone Levels",       desc = "Level range and territory under the zone name on continent maps." },
     { key = "dungeonquests", group = "Map",     label = "Dungeon Quests",    desc = "A marker on the zone map where a quest for a dungeon can be picked up now. Givers and positions from ForeverChanges. Off by default." },
@@ -251,6 +253,7 @@ local function PrintHelp()
     print("  /ur pt: print playtime diagnostics")
     print("  /ur fp: print flight path map diagnostics for the current map")
     print("  /ur fpreset: forget this character's known flight paths and sync again")
+    print("  /ur ft: print flight timer diagnostics; /ur ft show puts an example bar on screen to drag into place, /ur ft reset moves it back")
     print("  /ur zones: print the zone level ranges, colored for your level, and the zone maps the data does not know")
     print("  /ur dqlist: list every dungeon quest that has a marker for this character now, zone by zone")
     print("  /ur dquests: print dungeon quest diagnostics (the markers on the open map, what was hidden and why)")
@@ -305,6 +308,7 @@ local function NotifyModules()
     if UlRemedy.RefreshChatCopy then UlRemedy.RefreshChatCopy() end
     if UlRemedy.RefreshDarkMode then UlRemedy.RefreshDarkMode() end
     if UlRemedy.RefreshFlightPaths then UlRemedy.RefreshFlightPaths() end
+    if UlRemedy.RefreshFlightTimer then UlRemedy.RefreshFlightTimer() end
     if UlRemedy.RefreshTransports then UlRemedy.RefreshTransports() end
     if UlRemedy.RefreshZoneLevels then UlRemedy.RefreshZoneLevels() end
     if UlRemedy.RefreshDungeonEntrances then UlRemedy.RefreshDungeonEntrances() end
@@ -384,6 +388,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "fp" then
         if UlRemedy.FlightPathDebug then UlRemedy.FlightPathDebug() end
+        return
+    end
+    if cmd == "ft" or cmd:match("^ft%s") then
+        if UlRemedy.FlightTimerCommand then UlRemedy.FlightTimerCommand(cmd:sub(3)) end
         return
     end
     if cmd == "fpreset" then

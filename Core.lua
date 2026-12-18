@@ -23,6 +23,7 @@ local DEFAULTS = {
     craftprofit = true,
     flightpaths = true,
     flighttimer = true,
+    manaregen   = true,
     transports  = true,
     zonelevels  = true,
     dungeons    = true,
@@ -213,6 +214,7 @@ local FEATURES = {
     { key = "chatcopy",    group = "Interface", label = "Chat Copy",         desc = "A Copy button at the chat frame's corner opens the chat log in a window where the text can be selected and copied." },
     { key = "poisonbar", group = "Interface", label = "Weapon Buffs", desc = "A strip under the weapon slots in the character window with what you carry that coats a weapon: poisons, sharpening stones, weightstones, oils, Firestones and Spellstones, Scrolls of Imbue. Left-click for the main hand, right-click for the off hand. Hidden in combat." },
     { key = "poisonreminder", group = "Interface", label = "Poison Reminder", desc = "Rogues: an icon above the middle of the screen when a weapon has no poison, or under a minute or 5 charges left. Hidden in rested areas." },
+    { key = "manaregen",   group = "Interface", label = "Mana Regen",        desc = "A spark crosses your mana bar after you spend mana on a spell. When it reaches the end, 5 seconds later, Spirit regenerates mana in full again." },
     { key = "reminders",   group = "Interface", label = "Reminders",         desc = "A message to yourself at the top of the screen, there until you tick it off. Reminders in the minimap menu opens the window." },
     { key = "darkmode",    group = "Interface", label = "Dark Mode",         desc = "Turns Blizzard's frame borders dark grey; backgrounds, icons, portraits and bars are left alone. /ur shade sets how dark." },
     { key = "macros",      group = "Items",     label = "Auto Macro",        desc = "UR Heal chains your self-heals, Healthstone and best healing potion; UR Mana, Food, Drink, Bandage, Dynamite and Bomb use the best in your bags." },
@@ -251,6 +253,7 @@ local function PrintHelp()
     print("  /ur shade <0.2-1>: how dark Dark Mode shades the frame art (lower is darker)")
     print("  /ur darkprobe [frame|mouse]: what Dark Mode found, every texture in one frame, or the frame under the mouse")
     print("  /ur pt: print playtime diagnostics")
+    print("  /ur mana: print mana regen diagnostics (how a spend was noticed, when mana came back after it)")
     print("  /ur fp: print flight path map diagnostics for the current map")
     print("  /ur fpreset: forget this character's known flight paths and sync again")
     print("  /ur ft: print flight timer diagnostics; /ur ft show puts an example bar on screen to drag into place, /ur ft reset moves it back")
@@ -309,6 +312,7 @@ local function NotifyModules()
     if UlRemedy.RefreshDarkMode then UlRemedy.RefreshDarkMode() end
     if UlRemedy.RefreshFlightPaths then UlRemedy.RefreshFlightPaths() end
     if UlRemedy.RefreshFlightTimer then UlRemedy.RefreshFlightTimer() end
+    if UlRemedy.RefreshManaRegen then UlRemedy.RefreshManaRegen() end
     if UlRemedy.RefreshTransports then UlRemedy.RefreshTransports() end
     if UlRemedy.RefreshZoneLevels then UlRemedy.RefreshZoneLevels() end
     if UlRemedy.RefreshDungeonEntrances then UlRemedy.RefreshDungeonEntrances() end
@@ -392,6 +396,10 @@ SlashCmdList["ULREMEDY"] = function(msg)
     end
     if cmd == "ft" or cmd:match("^ft%s") then
         if UlRemedy.FlightTimerCommand then UlRemedy.FlightTimerCommand(cmd:sub(3)) end
+        return
+    end
+    if cmd == "mana" then
+        if UlRemedy.ManaRegenDebug then UlRemedy.ManaRegenDebug() end
         return
     end
     if cmd == "fpreset" then

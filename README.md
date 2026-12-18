@@ -88,6 +88,8 @@ When several characters use the same item, the stacks are shared out between the
 
 **Auto Pet** brings out one of your favorite companion pets when the game has put it away: after login, death, flights and zone changes.
 
+**Mana Regen** runs a spark across your mana bar after you spend mana on a spell. Spending mana holds back the mana your Spirit gives you for 5 seconds; when the spark reaches the end of the bar, that regeneration is back in full. Spend mana again and it starts over.
+
 ## In a group
 
 **Group Invite** accepts group invites from friends and guildmates automatically. Strangers are left for you to answer.

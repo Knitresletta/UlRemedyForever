@@ -19,7 +19,8 @@
 --
 -- What it does not do: show the single regeneration ticks, or anything on
 -- other players' bars. Nothing of Blizzard's is hooked; the spark sits on
--- a frame of its own that is anchored to the mana bar.
+-- frames of its own, one over the player frame's mana bar and one over
+-- the personal resource display's (1.54.1).
 
 local RULE_SECONDS = 5
 local FADE_SECONDS = 0.4
@@ -28,7 +29,8 @@ local LOG_MAX = 8
 
 local MANA = (Enum and Enum.PowerType and Enum.PowerType.Mana) or 0
 
-local overlay            -- our frame over the mana bar, built on first use
+local driver = CreateFrame("Frame", "UlRemedyManaRegenDriver")   -- runs the clock while a spark is out
+driver:Hide()
 local startedAt          -- GetTime() of the spend the spark is running for
 local lastMana           -- last readable mana value
 local powerSecret = false   -- the last read of the player's mana was secret
@@ -47,13 +49,28 @@ local function IsSecret(v)
     return issecretvalue ~= nil and issecretvalue(v)
 end
 
-local function ManaBar()
-    if PlayerFrame_GetManaBar then
-        local ok, bar = pcall(PlayerFrame_GetManaBar)
-        if ok and bar then return bar end
-    end
-    return PlayerFrameManaBar
-end
+-- The bars the spark is drawn on. The personal resource display (the
+-- bars under your character) is anchored to rather than parented to: it
+-- is an Edit Mode system the client lays out itself, and a frame of ours
+-- among its children is not worth the risk.
+local TARGETS = {
+    {
+        name = "player frame",
+        bar = function()
+            if PlayerFrame_GetManaBar then
+                local ok, bar = pcall(PlayerFrame_GetManaBar)
+                if ok and bar then return bar end
+            end
+            return PlayerFrameManaBar
+        end,
+    },
+    {
+        name = "personal resource display", outside = true,
+        bar = function()
+            return PersonalResourceDisplayFrame and PersonalResourceDisplayFrame.PowerBar
+        end,
+    },
+}
 
 -- The player's main bar is mana now (not a druid in a form, not rage).
 local function UsesMana()
@@ -76,73 +93,86 @@ end
 -- The spark
 ------------------------------------------------------------------------
 
-local function OnUpdate(self)
-    local bar = self.bar
-    if not startedAt or not bar:IsVisible() then
-        startedAt = nil
-        self:Hide()
-        return
-    end
-    local elapsed = GetTime() - startedAt
-    local width = self:GetWidth()
-    if elapsed < RULE_SECONDS then
-        self.spark:SetAlpha(1)
-        self.spark:SetPoint("CENTER", self, "LEFT", width * elapsed / RULE_SECONDS, 0)
-    elseif elapsed < RULE_SECONDS + FADE_SECONDS then
-        -- Arrived: it stays at the end and fades out.
-        self.spark:SetAlpha(1 - (elapsed - RULE_SECONDS) / FADE_SECONDS)
-        self.spark:SetPoint("CENTER", self, "LEFT", width, 0)
-    else
-        startedAt = nil
-        self:Hide()
-    end
-end
-
-local function Create()
-    local bar = ManaBar()
-    if not bar then return end
-    local f = CreateFrame("Frame", "UlRemedyManaRegenOverlay", bar)
+-- The overlay for a target, built the first time its bar exists.
+local function OverlayFor(target)
+    if target.overlay then return target.overlay end
+    local bar = target.bar()
+    if not bar then return nil end
+    local f = CreateFrame("Frame", nil, target.outside and UIParent or bar)
     f:SetAllPoints(bar)
+    if target.outside and bar.GetFrameStrata then f:SetFrameStrata(bar:GetFrameStrata()) end
     f:SetFrameLevel((bar:GetFrameLevel() or 1) + 5)
     f.bar = bar
 
     local spark = f:CreateTexture(nil, "OVERLAY")
     spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
     spark:SetBlendMode("ADD")
-    spark:SetSize(SPARK_W, (bar:GetHeight() or 10) * 2.4)
     spark:SetPoint("CENTER", f, "LEFT", 0, 0)
     f.spark = spark
 
     f:Hide()
-    f:SetScript("OnUpdate", function(self)
-        local ok, err = pcall(OnUpdate, self)
-        if not ok then
-            if err ~= lastError then
-                lastError = err
-                print(UlRemedy.name .. ": Mana Regen error: " .. tostring(err))
-            end
-            startedAt = nil
-            self:Hide()
-        end
-    end)
-    overlay = f
+    target.overlay = f
+    return f
 end
 
-local function Ensure()
-    if overlay then return true end
-    local ok, err = pcall(Create)
-    if not ok then lastError = err end
-    return overlay ~= nil
+local function HideAll()
+    startedAt = nil
+    for _, target in ipairs(TARGETS) do
+        if target.overlay then target.overlay:Hide() end
+    end
+    driver:Hide()
 end
+
+-- One clock for every bar. A bar that is hidden now (the personal
+-- resource display outside combat) gets its spark the moment it shows.
+local function OnUpdate()
+    if not startedAt then
+        HideAll()
+        return
+    end
+    local elapsed = GetTime() - startedAt
+    if elapsed >= RULE_SECONDS + FADE_SECONDS then
+        HideAll()
+        return
+    end
+    local progress = math.min(elapsed / RULE_SECONDS, 1)
+    -- Arrived: it stays at the end and fades out.
+    local alpha = elapsed < RULE_SECONDS and 1 or (1 - (elapsed - RULE_SECONDS) / FADE_SECONDS)
+    for _, target in ipairs(TARGETS) do
+        local f = OverlayFor(target)
+        if f then
+            if f.bar:IsVisible() then
+                f.spark:SetSize(SPARK_W, f:GetHeight() * 2.4)
+                f.spark:SetAlpha(alpha)
+                f.spark:SetPoint("CENTER", f, "LEFT", f:GetWidth() * progress, 0)
+                f:Show()
+            else
+                f:Hide()
+            end
+        end
+    end
+end
+
+driver:SetScript("OnUpdate", function()
+    local ok, err = pcall(OnUpdate)
+    if not ok then
+        if err ~= lastError then
+            lastError = err
+            print(UlRemedy.name .. ": Mana Regen error: " .. tostring(err))
+        end
+        pcall(HideAll)
+        driver:Hide()
+    end
+end)
 
 -- Mana was spent now: the spark starts over from the left.
 local function Spent(how)
     stats[how] = stats[how] + 1
     spendAt = GetTime()
     gains = {}
-    if not Enabled() or not UsesMana() or not Ensure() then return end
+    if not Enabled() or not UsesMana() then return end
     startedAt = spendAt
-    overlay:Show()
+    driver:Show()
 end
 
 ------------------------------------------------------------------------
@@ -162,10 +192,7 @@ local function OnPower()
             gains[#gains + 1] = { at = GetTime() - spendAt, amount = cur - before }
         end
         -- Full again: nothing left to wait for.
-        if cur >= max and startedAt and overlay then
-            startedAt = nil
-            overlay:Hide()
-        end
+        if cur >= max and startedAt then HideAll() end
     end
 end
 
@@ -199,16 +226,19 @@ end
 ------------------------------------------------------------------------
 
 function UlRemedy.RefreshManaRegen()
-    if not Enabled() and overlay then
-        startedAt = nil
-        overlay:Hide()
-    end
+    if not Enabled() then HideAll() end
 end
 
 function UlRemedy.ManaRegenDebug()
     local cur, max = ReadMana()
-    print(string.format("|cffffcc00%s|r Mana Regen: enabled %s, mana bar found %s, overlay built %s, main bar is mana %s",
-        UlRemedy.name, tostring(Enabled()), tostring(ManaBar() ~= nil), tostring(overlay ~= nil), tostring(UsesMana())))
+    print(string.format("|cffffcc00%s|r Mana Regen: enabled %s, main bar is mana %s",
+        UlRemedy.name, tostring(Enabled()), tostring(UsesMana())))
+    for _, target in ipairs(TARGETS) do
+        local ok, bar = pcall(target.bar)
+        bar = ok and bar or nil
+        print(string.format("  %s: bar found %s, visible now %s, spark built %s",
+            target.name, tostring(bar ~= nil), tostring(bar ~= nil and bar:IsVisible() and true or false), tostring(target.overlay ~= nil)))
+    end
     print(string.format("  mana readable now: %s (%s / %s), in combat: %s",
         tostring(cur ~= nil), tostring(cur), tostring(max), tostring(InCombatLockdown and InCombatLockdown() or false)))
     print(string.format("  spends noticed: %d by the number dropping, %d by a spell's cost, %d by a cast alone",

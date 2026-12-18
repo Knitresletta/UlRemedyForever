@@ -49,16 +49,22 @@ CreateFrame = function(_, name)
 end
 local manaBar = Widget()
 PlayerFrame_GetManaBar = function() return manaBar end
+UIParent = Widget()
+PersonalResourceDisplayFrame = { PowerBar = Widget() }
+PersonalResourceDisplayFrame.PowerBar.shown = false
 
 dofile(ROOT .. "/ManaRegen.lua")
-local events = frames[1]
+local events = frames[2]
 local function fire(event, ...) events.scripts.OnEvent(events, event, "player", ...) end
-local function overlay() return frames.UlRemedyManaRegenOverlay end
+-- Frames are made in file order: the driver, the event frame, then one
+-- overlay per bar the first time a spark runs (player frame first).
+local function overlay() return frames[3] end
+local function prd() return frames[4] end
 local function wait(seconds)
     for _ = 1, math.floor(seconds * 10 + 0.5) do
         now = now + 0.1
-        local o = overlay()
-        if o and o.shown then o.scripts.OnUpdate(o, 0.1) end
+        local d = frames.UlRemedyManaRegenDriver
+        if d.shown then d.scripts.OnUpdate(d, 0.1) end
     end
 end
 local function spend(amount)
@@ -79,8 +85,14 @@ ok("0 nothing shown at login", overlay() == nil)
 
 -- 1. A spend starts the spark at the left, and it moves right.
 spend(100)
+wait(0.1)
 ok("1 spark shown after a spend", overlay() and overlay().shown)
-wait(2.5)
+ok("1 none on the hidden personal resource display", prd() and not prd().shown)
+wait(1)
+PersonalResourceDisplayFrame.PowerBar.shown = true
+wait(0.1)
+ok("1 it joins in when that bar shows", prd().shown and math.abs(prd().spark.x - overlay().spark.x) < 0.01)
+wait(1.3)
 ok("1 half way after 2.5 s", math.abs(overlay().spark.x - 60) < 3, overlay().spark.x)
 
 -- 2. A second spend starts it over.
@@ -100,6 +112,7 @@ fire("UNIT_POWER_UPDATE", "MANA")
 ok("3 a gain starts nothing", not overlay().shown)
 spend(10)
 wait(1)
+ok("3 running before full", overlay().shown)
 mana = maxMana
 fire("UNIT_POWER_UPDATE", "MANA")
 ok("3 full mana ends the spark", not overlay().shown)
@@ -121,20 +134,23 @@ ok("6 a secret number starts nothing by itself", not overlay().shown)
 fire("UNIT_SPELLCAST_SUCCEEDED", "cast", 2)
 ok("6 a rage spell starts nothing", not overlay().shown)
 fire("UNIT_SPELLCAST_SUCCEEDED", "cast", 1)
+wait(0.1)
 ok("6 a mana spell starts the spark", overlay().shown)
 wait(6)
 ok("6 and it ends", not overlay().shown)
 fire("UNIT_SPELLCAST_SUCCEEDED", "cast", 3)
+wait(0.1)
 ok("6 a cost that cannot be read counts as a spend", overlay().shown)
 wait(6)
 secretPower = false
 
 -- 7. Turned off: nothing, and a running spark is taken down.
 spend(10)
-ok("7 running before the toggle", overlay().shown)
+wait(0.1)
+ok("7 running before the toggle", overlay().shown and prd().shown)
 UlRemedy.enabled.manaregen = false
 UlRemedy.RefreshManaRegen()
-ok("7 taken down when turned off", not overlay().shown)
+ok("7 taken down when turned off", not overlay().shown and not prd().shown)
 spend(10)
 ok("7 no spark while off", not overlay().shown)
 UlRemedy.enabled.manaregen = true
